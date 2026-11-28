@@ -1,0 +1,137 @@
+ <!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Bernina Switchbacks — Swiss Cab Simulator</title>
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link href="style.css" rel="stylesheet" />
+
+</head>
+<body>
+  <div id="tunnel-exit-light"></div>
+
+  <!-- Cab Windshield & Overhead Cowling -->
+  <div id="cab-frame">
+    <div id="cab-roof">
+      <div class="cab-badge">
+        <span class="rhb-pill">RhB</span>
+        <span>Bernina Express · Poschiavo — Cavaglia</span>
+      </div>
+
+      <!-- Schematic Transit Line & Train Progress Bar -->
+      <div id="route-tracker">
+        <div class="route-bar-wrap">
+          <div id="route-track-base"></div>
+          <div id="route-progress-fill"></div>
+          <div id="route-train-dot"></div>
+        </div>
+        <div id="route-stations"></div>
+      </div>
+
+      <div id="tunnel-banner">🚇 <span id="tunnelNameLabel">TUNNEL</span></div>
+    </div>
+    <div class="cab-pillar left"></div>
+    <div class="cab-pillar right"></div>
+    <div id="wiper-blade"></div>
+  </div>
+
+  <!-- Cab GPS / Route Monitor -->
+  <div id="minimap-wrap">
+    <div id="minimap-label">Cab GPS · Bernina Line</div>
+    <div id="minimap"></div>
+  </div>
+
+  <!-- Driver's Control Desk -->
+  <div id="cab-desk">
+    <!-- Left Console: Traction / Brake Lever & Buttons -->
+    <div class="desk-panel">
+      <div class="panel-label">
+        <span>Traction / Brake</span>
+        <span id="notchLabel" style="color:#38bdf8;">CRUISE · 60</span>
+      </div>
+      <div class="throttle-layout">
+        <div class="lever-housing" id="leverHousing" title="Drag lever up for Power, down for Brake (or use W/S keys)">
+          <div class="lever-slot"></div>
+          <div class="lever-zero-mark"></div>
+          <div class="lever-scale">
+            <span class="pwr">P+</span>
+            <span class="cst">0</span>
+            <span class="brk">B−</span>
+          </div>
+          <div id="lever-handle">RUN</div>
+        </div>
+        <div class="throttle-buttons">
+          <button id="accelBtn" class="cab-btn power">+ Power / Faster</button>
+          <button id="coastBtn" class="cab-btn coast">0 · Hold / Coast</button>
+          <button id="brakeBtn" class="cab-btn brake">− Brake / Slower</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center Console: Speedometer, Altimeter & Gradient -->
+    <div class="desk-panel">
+      <div class="panel-label">
+        <span>Driver Instrumentation</span>
+        <span id="progressReadout" style="color:#94a3b8;">DIST 0.0%</span>
+      </div>
+      <div class="instruments-grid">
+        <div class="gauge-box">
+          <div class="gauge-title">Speed</div>
+          <div class="gauge-readout" id="speedReadout">60</div>
+          <div class="gauge-unit">km/h · Target <span id="targetSpeedReadout">60</span></div>
+          <div class="bar-track"><div class="bar-fill" id="speedBar"></div></div>
+        </div>
+
+        <div class="gauge-box">
+          <div class="gauge-title">Altimeter</div>
+          <div class="gauge-readout alt" id="altimeterReadout">1014</div>
+          <div class="gauge-unit">m a.s.l. (1014–1693 m)</div>
+          <div class="bar-track"><div class="bar-fill alt" id="altBar"></div></div>
+        </div>
+
+        <div class="gauge-box">
+          <div class="gauge-title">Gradient &amp; Dir</div>
+          <div class="gauge-readout grad" id="gradeReadout">+0.0%</div>
+          <div class="gauge-unit" id="dirReadout">NORTHBOUND ↑</div>
+          <div class="bar-track"><div class="bar-fill" id="routeBar" style="background:#fbbf24;"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Console: Prominent Reverse, Sound On/Off, Pause, Weather -->
+    <div class="desk-panel">
+      <div class="panel-label">
+        <span>Reverser &amp; Cab Systems</span>
+        <span>1000V DC</span>
+      </div>
+      <div class="right-controls">
+        <button id="reverseBtn" title="Reverse train direction">
+          <span id="reverseText">⇄ Reverse (FWD)</span>
+          <span class="dir-lamp" id="reverseLamp"></span>
+        </button>
+        <div class="secondary-row" style="grid-template-columns: 1fr 1fr 1fr;">
+          <button id="soundBtn" class="cab-btn active">🔊 Sound: ON</button>
+          <button id="togglePauseBtn" class="cab-btn">⏸ Pause</button>
+          <select id="weatherSelect" class="cab-btn" style="text-align:center;">
+            <option value="clear">☀️ Clear</option>
+            <option value="rain">🌧️ Rain</option>
+            <option value="snow">❄️ Snow</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+
+</body>
+</html>
