@@ -727,6 +727,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     // --- Stitch All GeoJSON Rail Segments into One Full Route ---
     let trainCurve = null;
+    let routeSigns = null;
     const trackGroup = new THREE.Group();
     scene.add(trackGroup);
 
@@ -1528,6 +1529,17 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${GEOJSON_URL}`);
       const data = await res.json();
       buildTrackFromGeoJSON(data);
+      routeSigns?.dispose();
+
+routeSigns = createRouteSigns({
+  THREE,
+  scene,
+  trainCurve,
+  stationStops,
+  routeEvents: ROUTE_EVENTS
+});
+
+routeSigns.update(progress, direction);  
     }
 
     // --- Procedural Web Audio Railway Engine ---
@@ -1953,16 +1965,20 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         altBarEl.style.width = `${altNorm * 100}%`;
         routeBarEl.style.width = `${progress * 100}%`;
         updateTransitProgress(progress);
+        routeSigns?.update(progress, direction);  
 
         if (now - lastMinimapUpdate > 80) {
           lastMinimapUpdate = now;
           const [lon, lat] = localToLonLat(pos.x, pos.z);
           updateMinimapPosition(lon, lat, progress);
         }
-      } else if (paused) {
+            } else if (paused) {
         if (trainCurve) activeTunnel = getActiveTunnelAtT(progress);
         controls.update();
       }
+
+      // Update route signs
+      routeSigns?.update(progress, direction);
 
       updateTunnelAtmosphere(dt, activeTunnel, progress);
 
