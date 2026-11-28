@@ -1716,8 +1716,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     let paused = false;
     let direction = 1;
     let progress = 0;
-    let targetSpeedKmh = 60;
-    let currentSpeedKmh = 60;
+    let targetSpeedKmh = 0;
+    let currentSpeedKmh = 0;
     let leverNormalized = 0; // +1 = Full Power, 0 = Hold/Coast, -1 = Full Brake
     let isDraggingLever = false;
     let cameraBank = 0;
