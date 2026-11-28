@@ -1536,9 +1536,9 @@ routeSigns = createRouteSigns({
   scene,
   trainCurve,
   stationStops,
-  routeEvents: ROUTE_EVENTS
+  routeEvents: ROUTE_EVENTS,
+  tunnels: TUNNELS // e.g. [{ name: 'Cavaglia Tunnel', startT: 0.42, endT: 0.48 }, ...]
 });
-
 routeSigns.update(progress, direction);  
     }
 
