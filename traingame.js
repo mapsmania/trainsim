@@ -3,7 +3,7 @@ import { UfoFlybyEvent } from './ufo-flyby.js';
 import { RollingBoulderEvent } from './rolling-boulder.js';
 import { BirdStrikeEvent } from './bird-strike.js';
 import { LowCloudBankEvent } from './low-cloud-bank.js';
-import { LowCloudBankEvent } from './signs.js';
+import { createRouteSigns } from './signs.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
