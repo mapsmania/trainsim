@@ -4,14 +4,15 @@
 // Usage in the main simulator:
 //   import { createRouteSigns } from './signs.js';
 //
-// After buildTrackFromGeoJSON() has created trainCurve and stationStops:
+// After buildTrackFromGeoJSON() has created trainCurve, stationStops, and tunnels:
 //   routeSigns?.dispose();
 //   routeSigns = createRouteSigns({
 //     THREE,
 //     scene,
 //     trainCurve,
 //     stationStops,
-//     routeEvents: ROUTE_EVENTS
+//     routeEvents: ROUTE_EVENTS,
+//     tunnels: TUNNELS
 //   });
 //
 // In the animation loop:
@@ -25,6 +26,7 @@ export function createRouteSigns({
   trainCurve,
   stationStops = [],
   routeEvents = [],
+  tunnels = [],
   options = {}
 }) {
   if (!THREE || !scene || !trainCurve) {
@@ -34,11 +36,20 @@ export function createRouteSigns({
   const CONFIG = {
     defaultSpeedKmh: 120,
 
-    // Event zones: the restriction begins this far before an event
+    // Event zones: restriction begins this far before an event
     // and continues this far beyond it.
-    eventApproachMetres: 220,
+    eventApproachMetres: 260,
     eventClearanceMetres: 160,
     eventSpeedKmh: 30,
+
+    // Tunnel zones: restriction begins before the portal and clears after exit.
+    tunnelApproachMetres: 240,
+    tunnelClearanceMetres: 120,
+    tunnelSpeedKmh: 50,
+
+    // Steep grade & tight bend advance warning buffers (metres before entry / after exit).
+    terrainApproachMetres: 220,
+    terrainClearanceMetres: 100,
 
     // Station countdown boards, measured from the station stop point.
     stationCountdowns: [
@@ -52,11 +63,10 @@ export function createRouteSigns({
     terrainSampleMetres: 20,
     gradeLookAheadMetres: 45,
     curveLookAheadMetres: 35,
-    minimumTerrainZoneMetres: 80,
-    mergeGapMetres: 55,
+    minimumTerrainZoneMetres: 60,
+    mergeGapMetres: 65,
 
-    // Illustrative game restrictions. These are gameplay values,
-    // not real-world railway operating rules.
+    // Illustrative game restrictions (gameplay values).
     gradeLimits: [
       { grade: 9.0, speed: 30 },
       { grade: 6.5, speed: 50 },
@@ -123,6 +133,12 @@ export function createRouteSigns({
   function tangentAtDistance(distance) {
     const t = tAtDistance(distance);
     return trainCurve.getTangentAt(t).normalize();
+  }
+
+  // Normalizes normalized [0..1] progress or raw metre values into route metres.
+  function toMetres(val) {
+    if (!Number.isFinite(val)) return NaN;
+    return val <= 1.0001 ? val * routeLength : val;
   }
 
   function makeTexture(kind, value, reason = '') {
@@ -226,7 +242,7 @@ export function createRouteSigns({
       postGeometry,
       sharedMaterials.post
     );
-
+    post.userData.sharedGeometry = true;
     post.position.set(0, CONFIG.postHeight / 2, 0);
     post.castShadow = true;
     post.receiveShadow = true;
@@ -235,7 +251,7 @@ export function createRouteSigns({
       footGeometry,
       sharedMaterials.postFoot
     );
-
+    foot.userData.sharedGeometry = true;
     foot.position.set(0, 0.06, 0);
     foot.castShadow = true;
 
@@ -284,13 +300,6 @@ export function createRouteSigns({
     return record;
   }
 
-  function addSignBothSides(args) {
-    // Each direction gets a sign on the appropriate side of the track,
-    // facing the approaching train.
-    addOneSign({ ...args, direction: 1 });
-    addOneSign({ ...args, direction: -1 });
-  }
-
   function mergeZones(
     zones,
     mergeGap = CONFIG.mergeGapMetres
@@ -333,9 +342,8 @@ export function createRouteSigns({
     for (const zone of merged) {
       const reason = [...zone.reasons].join(', ');
 
-      // Forward: restriction starts at the zone's beginning and ends
-      // at its far end. Reverse: the same arrangement is mirrored.
-
+      // Forward: restriction starts before the hazard (zone.start)
+      // and clears after it (zone.end).
       addOneSign({
         distance: zone.start,
         direction: 1,
@@ -354,6 +362,8 @@ export function createRouteSigns({
         label: 'Restriction ends'
       });
 
+      // Reverse: restriction starts before the hazard from the opposite side (zone.end)
+      // and clears at zone.start.
       addOneSign({
         distance: zone.end,
         direction: -1,
@@ -382,34 +392,49 @@ export function createRouteSigns({
   }
 
   // ---------------------------------------------------------------
-  // 1. Event restrictions
+  // 1. Event restrictions (placed ahead of each event)
   // ---------------------------------------------------------------
 
   const eventZones = [];
 
   for (const event of routeEvents) {
-    if (!Number.isFinite(event.at)) continue;
+    const rawAt = event.at ?? event.t ?? event.progress;
+    if (!Number.isFinite(rawAt)) continue;
 
-    const eventDistance = clampDistance(
-      event.at * routeLength
-    );
+    const eventDistance = clampDistance(toMetres(rawAt));
 
     eventZones.push({
-      start: Math.max(
-        0,
-        eventDistance - CONFIG.eventApproachMetres
-      ),
-      end: Math.min(
-        routeLength,
-        eventDistance + CONFIG.eventClearanceMetres
-      ),
-      speed: CONFIG.eventSpeedKmh,
-      reason: `event:${event.id || 'route event'}`
+      start: Math.max(0, eventDistance - CONFIG.eventApproachMetres),
+      end: Math.min(routeLength, eventDistance + CONFIG.eventClearanceMetres),
+      speed: event.speed ?? CONFIG.eventSpeedKmh,
+      reason: `event:${event.id || event.name || 'route event'}`
     });
   }
 
   // ---------------------------------------------------------------
-  // 2. Station countdown boards
+  // 2. Tunnel restrictions (placed ahead of every tunnel portal)
+  // ---------------------------------------------------------------
+
+  const tunnelZones = [];
+
+  for (const tunnel of tunnels) {
+    const rawStart = tunnel.startT ?? tunnel.start ?? tunnel.t0 ?? tunnel.at;
+    const rawEnd = tunnel.endT ?? tunnel.end ?? tunnel.t1 ?? rawStart;
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd)) continue;
+
+    const d0 = clampDistance(toMetres(Math.min(rawStart, rawEnd)));
+    const d1 = clampDistance(toMetres(Math.max(rawStart, rawEnd)));
+
+    tunnelZones.push({
+      start: Math.max(0, d0 - CONFIG.tunnelApproachMetres),
+      end: Math.min(routeLength, d1 + CONFIG.tunnelClearanceMetres),
+      speed: tunnel.speed ?? CONFIG.tunnelSpeedKmh,
+      reason: `tunnel:${tunnel.name || tunnel.id || 'tunnel'}`
+    });
+  }
+
+  // ---------------------------------------------------------------
+  // 3. Station countdown boards
   // ---------------------------------------------------------------
 
   for (const station of stationStops) {
@@ -457,24 +482,13 @@ export function createRouteSigns({
   }
 
   // ---------------------------------------------------------------
-  // 3. Analyse the route for sustained gradients and tight curves
+  // 4. Analyse the route for sustained gradients and tight curves
   // ---------------------------------------------------------------
 
   function circumradiusXZ(a, b, c) {
-    const ab = Math.hypot(
-      b.x - a.x,
-      b.z - a.z
-    );
-
-    const bc = Math.hypot(
-      c.x - b.x,
-      c.z - b.z
-    );
-
-    const ca = Math.hypot(
-      a.x - c.x,
-      a.z - c.z
-    );
+    const ab = Math.hypot(b.x - a.x, b.z - a.z);
+    const bc = Math.hypot(c.x - b.x, c.z - b.z);
+    const ca = Math.hypot(a.x - c.x, a.z - c.z);
 
     const twiceArea = Math.abs(
       (b.x - a.x) * (c.z - a.z) -
@@ -483,8 +497,6 @@ export function createRouteSigns({
 
     if (twiceArea < 0.001) return Infinity;
 
-    // R = abc / (4 * triangle area)
-    //   = abc / (2 * twiceArea).
     return (ab * bc * ca) / (2 * twiceArea);
   }
 
@@ -494,7 +506,6 @@ export function createRouteSigns({
         return rule.speed;
       }
     }
-
     return CONFIG.defaultSpeedKmh;
   }
 
@@ -504,7 +515,6 @@ export function createRouteSigns({
         return rule.speed;
       }
     }
-
     return CONFIG.defaultSpeedKmh;
   }
 
@@ -520,14 +530,8 @@ export function createRouteSigns({
     distance += sampleStep
   ) {
     const centre = pointAtDistance(distance);
-
-    const gradeBefore = pointAtDistance(
-      distance - gradeWindow
-    );
-
-    const gradeAfter = pointAtDistance(
-      distance + gradeWindow
-    );
+    const gradeBefore = pointAtDistance(distance - gradeWindow);
+    const gradeAfter = pointAtDistance(distance + gradeWindow);
 
     const horizontalDistance = Math.hypot(
       gradeAfter.x - gradeBefore.x,
@@ -535,33 +539,17 @@ export function createRouteSigns({
     );
 
     const grade = horizontalDistance > 0.5
-      ? Math.abs(
-          (gradeAfter.y - gradeBefore.y) /
-          horizontalDistance
-        ) * 100
+      ? Math.abs((gradeAfter.y - gradeBefore.y) / horizontalDistance) * 100
       : 0;
 
-    const curveBefore = pointAtDistance(
-      distance - curveWindow
-    );
+    const curveBefore = pointAtDistance(distance - curveWindow);
+    const curveAfter = pointAtDistance(distance + curveWindow);
 
-    const curveAfter = pointAtDistance(
-      distance + curveWindow
-    );
-
-    const radius = circumradiusXZ(
-      curveBefore,
-      centre,
-      curveAfter
-    );
+    const radius = circumradiusXZ(curveBefore, centre, curveAfter);
 
     const gradeSpeed = speedForGrade(grade);
     const curveSpeed = speedForRadius(radius);
-
-    const limit = Math.min(
-      gradeSpeed,
-      curveSpeed
-    );
+    const limit = Math.min(gradeSpeed, curveSpeed);
 
     if (limit < CONFIG.defaultSpeedKmh) {
       const reasons = [];
@@ -571,45 +559,40 @@ export function createRouteSigns({
       }
 
       if (curveSpeed === limit) {
-        reasons.push(
-          `curve radius ${Math.round(radius)}m`
-        );
+        reasons.push(`curve radius ${Math.round(radius)}m`);
       }
 
       terrainZones.push({
-        start: Math.max(
-          0,
-          distance - sampleStep / 2
-        ),
-        end: Math.min(
-          routeLength,
-          distance + sampleStep / 2
-        ),
+        start: Math.max(0, distance - sampleStep / 2),
+        end: Math.min(routeLength, distance + sampleStep / 2),
         speed: limit,
         reason: reasons.join(' / ')
       });
     }
   }
 
-  // Merge short gaps caused by small changes in the sampled DEM/curve.
-  const mergedTerrainZones = mergeZones(
+  // Merge short gaps, filter noise, then expand each hazard zone by the
+  // advance warning approach/clearance buffers so signs appear BEFORE the
+  // steep gradient or tight bend begins.
+  const bufferedTerrainZones = mergeZones(
     terrainZones,
     CONFIG.mergeGapMetres
-  ).filter(zone =>
-    zone.end - zone.start >= CONFIG.minimumTerrainZoneMetres
-  );
+  )
+    .filter(zone => zone.end - zone.start >= CONFIG.minimumTerrainZoneMetres)
+    .map(zone => ({
+      start: Math.max(0, zone.start - CONFIG.terrainApproachMetres),
+      end: Math.min(routeLength, zone.end + CONFIG.terrainClearanceMetres),
+      speed: zone.speed,
+      reason: [...zone.reasons].join(', ')
+    }));
 
-  // Combine event, gradient and bend restrictions before placing signs.
-  // This prevents contradictory boards where two restriction zones overlap.
+  // Combine event, tunnel, gradient, and bend restrictions before placing signs
+  // so overlapping hazards merge cleanly into unified speed zones.
   addRestrictionSigns(
     [
       ...eventZones,
-      ...mergedTerrainZones.map(zone => ({
-        start: zone.start,
-        end: zone.end,
-        speed: zone.speed,
-        reason: [...zone.reasons].join(', ')
-      }))
+      ...tunnelZones,
+      ...bufferedTerrainZones
     ],
     'Route'
   );
@@ -622,7 +605,7 @@ export function createRouteSigns({
   );
 
   // ---------------------------------------------------------------
-  // 4. Visibility and speed-limit lookup
+  // 5. Visibility and speed-limit lookup
   // ---------------------------------------------------------------
 
   function update(currentT, direction = 1) {
@@ -668,8 +651,6 @@ export function createRouteSigns({
       }
     }
 
-    // The station countdown boards also define staged approach speeds.
-    // Distance is measured in the direction the train is currently travelling.
     for (const station of stationStops) {
       if (!Number.isFinite(station.t)) continue;
 
@@ -709,7 +690,7 @@ export function createRouteSigns({
   }
 
   // ---------------------------------------------------------------
-  // 5. Cleanup
+  // 6. Cleanup
   // ---------------------------------------------------------------
 
   function dispose() {
@@ -718,7 +699,9 @@ export function createRouteSigns({
     group.traverse(object => {
       if (!object.isMesh) return;
 
-      object.geometry?.dispose();
+      if (!object.userData.sharedGeometry) {
+        object.geometry?.dispose();
+      }
 
       if (Array.isArray(object.material)) {
         object.material.forEach(material => {
