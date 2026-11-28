@@ -92,6 +92,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     let activeEvent = null;
 
+    const TUNNELS = [];
+
     const ROUTE_EVENTS = [
       { id: 'ufo-1', at: 0.05, create: () => new UfoFlybyEvent({ duration: 11, scale: 1.15, side: 1 }) },
       { id: 'boulder-1', at: 0.07, create: () => new RollingBoulderEvent({ radius: 4.2, duration: 12, side: -1 }) }, 
@@ -1529,6 +1531,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${GEOJSON_URL}`);
       const data = await res.json();
       buildTrackFromGeoJSON(data);
+      TUNNELS.length = 0;  
       routeSigns?.dispose();
 
 routeSigns = createRouteSigns({
