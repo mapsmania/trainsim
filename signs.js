@@ -20,6 +20,14 @@
 //
 // All distances are metres and all speed limits are km/h.
 
+// Add manual speed signs here using the HUD percentage (`dist`, e.g. 1.6 = 1.6%).
+const MANUAL_SIGNS = [
+  { dist: 1.6, speed: 20 },
+  { dist: 2.0, speed: 30 },
+  { dist: 3.5, speed: 60 },
+  { dist: 5.2, speed: 80 }
+];
+
 export function createRouteSigns({
   THREE,
   scene,
@@ -27,6 +35,7 @@ export function createRouteSigns({
   stationStops = [],
   routeEvents = [],
   tunnels = [],
+  manualSigns = MANUAL_SIGNS,
   options = {}
 }) {
   if (!THREE || !scene || !trainCurve) {
@@ -597,6 +606,50 @@ export function createRouteSigns({
     'Route'
   );
 
+  // ---------------------------------------------------------------
+  // 5. Manual speed signs using HUD percentage (`dist`, e.g. 1.6 = 1.6%)
+  // ---------------------------------------------------------------
+
+  const sortedManualSigns = [...manualSigns]
+    .filter(s => Number.isFinite(s.dist) && Number.isFinite(s.speed))
+    .sort((a, b) => a.dist - b.dist);
+
+  sortedManualSigns.forEach((entry, index) => {
+    const distance = clampDistance((entry.dist / 100) * routeLength);
+    const nextEntry = sortedManualSigns[index + 1];
+    const nextDistance = nextEntry
+      ? clampDistance((nextEntry.dist / 100) * routeLength)
+      : routeLength;
+
+    const isResumeLineSpeed = entry.speed >= CONFIG.defaultSpeedKmh;
+    const reason = isResumeLineSpeed ? 'clear' : (entry.reason || 'manual speed sign');
+
+    const dirs =
+      entry.direction === 'both' || entry.direction === undefined
+        ? [1, -1]
+        : [entry.direction >= 0 ? 1 : -1];
+
+    for (const dir of dirs) {
+      addOneSign({
+        distance,
+        direction: dir,
+        kind: 'speed',
+        value: entry.speed,
+        reason,
+        label: entry.label || `Speed ${entry.speed} km/h`
+      });
+    }
+
+    if (!isResumeLineSpeed && nextDistance > distance) {
+      speedZones.push({
+        start: distance,
+        end: nextDistance,
+        speed: entry.speed,
+        reason
+      });
+    }
+  });
+
   // Stable sort makes debugging and inspection easier.
   signRecords.sort(
     (a, b) =>
@@ -605,7 +658,7 @@ export function createRouteSigns({
   );
 
   // ---------------------------------------------------------------
-  // 5. Visibility and speed-limit lookup
+  // 6. Visibility and speed-limit lookup
   // ---------------------------------------------------------------
 
   function update(currentT, direction = 1) {
@@ -690,7 +743,7 @@ export function createRouteSigns({
   }
 
   // ---------------------------------------------------------------
-  // 6. Cleanup
+  // 7. Cleanup
   // ---------------------------------------------------------------
 
   function dispose() {
