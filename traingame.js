@@ -1,14 +1,14 @@
-    import { WeatherEffects } from 'https://mapsmania.github.io/mapchallenge/weather-effects.js';  
-    import { UfoFlybyEvent } from 'https://mapsmania.github.io/mapchallenge/ufo-flyby.js';
-    import { RollingBoulderEvent } from 'https://mapsmania.github.io/mapchallenge/rolling-boulder.js';  
-    import { BirdStrikeEvent } from 'https://mapsmania.github.io/mapchallenge/bird-strike.js'; 
-    import { LowCloudBankEvent } from 'https://mapsmania.github.io/mapchallenge/low-cloud-bank.js';  
+    import { WeatherEffects } from 'weather-effects.js';  
+    import { UfoFlybyEvent } from 'ufo-flyby.js';
+    import { RollingBoulderEvent } from 'rolling-boulder.js';  
+    import { BirdStrikeEvent } from 'bird-strike.js'; 
+    import { LowCloudBankEvent } from 'low-cloud-bank.js';  
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-    const GEOJSON_URL = 'https://mapsmania.github.io/mapchallenge/alpy.geojson';
-    const BUILDINGS_URL = 'https://mapsmania.github.io/mapchallenge/alpbuildings.geojson';
+    const GEOJSON_URL = 'alpy.geojson';
+    const BUILDINGS_URL = 'alpbuildings.geojson';
     const BOUNDS = {
       south: 46.315,
       west: 10.010,
