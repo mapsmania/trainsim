@@ -1,14 +1,14 @@
-import { WeatherEffects } from './weather-effects.js';
-import { UfoFlybyEvent } from './ufo-flyby.js';
-import { RollingBoulderEvent } from './rolling-boulder.js';
-import { BirdStrikeEvent } from './bird-strike.js';
-import { LowCloudBankEvent } from './low-cloud-bank.js';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+    import { WeatherEffects } from 'https://mapsmania.github.io/mapchallenge/weather-effects.js';  
+    import { UfoFlybyEvent } from 'https://mapsmania.github.io/mapchallenge/ufo-flyby.js';
+    import { RollingBoulderEvent } from 'https://mapsmania.github.io/mapchallenge/rolling-boulder.js';  
+    import { BirdStrikeEvent } from 'https://mapsmania.github.io/mapchallenge/bird-strike.js'; 
+    import { LowCloudBankEvent } from 'https://mapsmania.github.io/mapchallenge/low-cloud-bank.js';  
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const GEOJSON_URL = 'alpy.geojson';
-const BUILDINGS_URL = 'alpbuildings.geojson';
+    const GEOJSON_URL = 'https://mapsmania.github.io/mapchallenge/alpy.geojson';
+    const BUILDINGS_URL = 'https://mapsmania.github.io/mapchallenge/alpbuildings.geojson';
     const BOUNDS = {
       south: 46.315,
       west: 10.010,
@@ -27,6 +27,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const tunnelBannerEl = document.getElementById('tunnel-banner');
     const tunnelNameLabelEl = document.getElementById('tunnelNameLabel');
     const tunnelExitLightEl = document.getElementById('tunnel-exit-light');
+    tunnelExitLightEl.style.display = 'none';
     const stationStops = [];
     let tunnelSpans = [];
 
@@ -152,6 +153,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
+    renderer.localClippingEnabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(renderer.domElement);
 
@@ -207,19 +209,46 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       sun.target.updateMatrixWorld();
     }
 
-    function updateTunnelAtmosphere(dt, activeTunnel, currentT) {
-      const targetBlend = activeTunnel ? 1 : 0;
-      tunnelEnvBlend = THREE.MathUtils.damp(tunnelEnvBlend, targetBlend, 14.0, dt);
+    const tunnelClipPlane = new THREE.Plane();
+    const tunnelClipPlanes = [tunnelClipPlane];
+    let tunnelClippingEnabled = false;
 
-      if (scene.background instanceof THREE.Color) {
-        scene.background.copy(_daySkyColor).lerp(_tunnelSkyColor, tunnelEnvBlend);
-      }
+    function updateTunnelClippingMaterials(enabled) {
+      if (tunnelClippingEnabled === enabled) return;
+      tunnelClippingEnabled = enabled;
+      const planes = enabled ? tunnelClipPlanes : [];
+
+      const updateMaterial = (material) => {
+        if (!material) return;
+        material.clippingPlanes = planes;
+        material.needsUpdate = true;
+      };
+
+      updateMaterial(terrainMeshMaterial);
+      forestGroup.traverse((object) => {
+        if (!object.material) return;
+        if (Array.isArray(object.material)) object.material.forEach(updateMaterial);
+        else updateMaterial(object.material);
+      });
+      buildingGroup.traverse((object) => {
+        if (!object.material) return;
+        if (Array.isArray(object.material)) object.material.forEach(updateMaterial);
+        else updateMaterial(object.material);
+      });
+    }
+
+    function updateTunnelAtmosphere(dt, activeTunnel, currentT) {
+      // Keep the exterior world at daylight brightness. The tunnel shell itself
+      // is deliberately unlit and dark, so the outside landscape remains visible
+      // through the exit instead of the whole scene being blackened.
+      tunnelEnvBlend = THREE.MathUtils.damp(tunnelEnvBlend, activeTunnel ? 1 : 0, 14.0, dt);
+      scene.background.copy(_daySkyColor);
       if (scene.fog && scene.fog.color) {
-        scene.fog.color.copy(_daySkyColor).lerp(_tunnelSkyColor, tunnelEnvBlend);
-        scene.fog.density = THREE.MathUtils.lerp(0.00011, 0.018, tunnelEnvBlend);
+        scene.fog.color.copy(_daySkyColor);
+        scene.fog.density = 0.00011;
       }
-      sun.intensity = THREE.MathUtils.lerp(DAY_SUN_INTENSITY, TUNNEL_SUN_INTENSITY, tunnelEnvBlend);
-      hemiLight.intensity = THREE.MathUtils.lerp(DAY_HEMI_INTENSITY, TUNNEL_HEMI_INTENSITY, tunnelEnvBlend);
+      sun.intensity = DAY_SUN_INTENSITY;
+      hemiLight.intensity = DAY_HEMI_INTENSITY;
 
       const label = activeTunnel?.name || 'TUNNEL';
       if (activeTunnel) {
@@ -229,49 +258,26 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         tunnelBannerEl.classList.remove('active');
       }
 
-      // Project the tunnel exit opening into screen space ("light at the end of the tunnel")
-      if (activeTunnel && trainCurve && tunnelEnvBlend > 0.15) {
-        const exitT = direction === 1 ? activeTunnel.tEnd : activeTunnel.tStart;
-        const spanLen = Math.max(0.0001, activeTunnel.tEnd - activeTunnel.tStart);
-        const distToExitFrac = THREE.MathUtils.clamp(
-          direction === 1
-            ? (activeTunnel.tEnd - currentT) / spanLen
-            : (currentT - activeTunnel.tStart) / spanLen,
-          0,
-          1
-        );
-
-        const exitPt = trainCurve.getPointAt(THREE.MathUtils.clamp(exitT, 0, 1));
-        _exitWorldPos.set(exitPt.x, exitPt.y + 2.2, exitPt.z);
-        _exitProjected.copy(_exitWorldPos).project(camera);
-
-        const inFront = _exitProjected.z > -1 && _exitProjected.z < 1;
-        const sx = (0.5 + _exitProjected.x * 0.5) * window.innerWidth;
-        const sy = (0.5 - _exitProjected.y * 0.5) * window.innerHeight;
-        const onScreen =
-          inFront &&
-          sx > -120 &&
-          sx < window.innerWidth + 120 &&
-          sy > -120 &&
-          sy < window.innerHeight + 120;
-
-        if (onScreen) {
-          // Grows larger and brighter as you approach the exit portal
-          const proximity = 1 - THREE.MathUtils.smoothstep(distToExitFrac, 0.0, 0.65);
-          const scale = THREE.MathUtils.lerp(0.22, 2.35, proximity);
-          const opacity = THREE.MathUtils.clamp(
-            tunnelEnvBlend * THREE.MathUtils.lerp(0.12, 0.96, proximity),
-            0,
-            0.96
-          );
-          tunnelExitLightEl.style.left = `${sx.toFixed(1)}px`;
-          tunnelExitLightEl.style.top = `${sy.toFixed(1)}px`;
-          tunnelExitLightEl.style.opacity = opacity.toFixed(3);
-          tunnelExitLightEl.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
-          return;
-        }
+      // Only show the interior shell for the tunnel the train currently occupies.
+      for (const span of tunnelSpans) {
+        if (span.shell) span.shell.visible = span === activeTunnel;
       }
 
+      if (activeTunnel && trainCurve) {
+        // Clip away the terrain, trees and buildings on the train's side of the
+        // exit plane. The positive half-space beyond the exit remains visible.
+        const exitPoint = direction === 1 ? activeTunnel.endPoint : activeTunnel.startPoint;
+        const exitTangent = direction === 1 ? activeTunnel.endTangent : activeTunnel.startTangent;
+        const outward = exitTangent.clone().multiplyScalar(direction).normalize();
+        const planePoint = exitPoint.clone().addScaledVector(outward, 0.8);
+        tunnelClipPlane.setFromNormalAndCoplanarPoint(outward, planePoint);
+        updateTunnelClippingMaterials(true);
+      } else {
+        updateTunnelClippingMaterials(false);
+      }
+
+      // The former screen-space glow is no longer needed: the real landscape
+      // and sky are now rendered through the tunnel opening.
       tunnelExitLightEl.style.opacity = '0';
     }
 
@@ -503,6 +509,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     }
 
     // --- Build 3D Terrain Mesh ---
+    let terrainMeshMaterial = null;
+
     function buildTerrainMesh() {
       const segX = 520;
       const segZ = 640;
@@ -546,6 +554,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         roughness: 0.92,
         metalness: 0.02
       });
+      terrainMeshMaterial = mat;
 
       const terrainMesh = new THREE.Mesh(geo, mat);
       terrainMesh.receiveShadow = true;
@@ -1188,7 +1197,6 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       }
 
       const portalStoneMat = new THREE.MeshStandardMaterial({ color: 0x4b525c, roughness: 0.92 });
-      const portalDarkMat = new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 1.0 });
 
       function createPortalMesh(tangent) {
         const portal = new THREE.Group();
@@ -1224,14 +1232,72 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         lintel.castShadow = true;
         lintel.receiveShadow = true;
 
-        const backing = new THREE.Mesh(
-          new THREE.BoxGeometry(spanW - pillarW * 1.4, archH - 0.6, 0.4),
-          portalDarkMat
-        );
-        backing.position.set(0, (archH - 0.6) / 2 - 0.85, 0);
-
-        portal.add(leftPillar, rightPillar, lintel, backing);
+        // Leave the aperture open. The actual landscape beyond the tunnel is
+        // rendered through it; there is no black backing panel.
+        portal.add(leftPillar, rightPillar, lintel);
         return portal;
+      }
+
+      function createTunnelInterior(tStart, tEnd, frameAt) {
+        const geometry = new THREE.BufferGeometry();
+        const positions = [];
+        const indices = [];
+        const length = Math.max(1, trainCurve.getLength() * (tEnd - tStart));
+        const steps = Math.max(8, Math.ceil(length / 2.5));
+        const halfWidth = 2.8;
+        const wallHeight = 3.0;
+        const roofRise = 1.7;
+        const profile = [
+          [-halfWidth, 0.12],
+          [-halfWidth, wallHeight]
+        ];
+
+        // Rounded arched roof, running from the left wall to the right wall.
+        const archSegments = 14;
+        for (let i = 0; i <= archSegments; i++) {
+          const angle = Math.PI - (i / archSegments) * Math.PI;
+          profile.push([
+            Math.cos(angle) * halfWidth,
+            wallHeight + Math.sin(angle) * roofRise
+          ]);
+        }
+        profile.push([halfWidth, 0.12]);
+
+        for (let step = 0; step <= steps; step++) {
+          const t = THREE.MathUtils.lerp(tStart, tEnd, step / steps);
+          const frame = frameAt(t);
+          for (const [side, height] of profile) {
+            const world = frame.point.clone()
+              .addScaledVector(frame.lateral, side)
+              .addScaledVector(frame.vertical, height);
+            positions.push(world.x, world.y, world.z);
+          }
+        }
+
+        const ringSize = profile.length;
+        for (let step = 0; step < steps; step++) {
+          for (let j = 0; j < ringSize - 1; j++) {
+            const a = step * ringSize + j;
+            const b = (step + 1) * ringSize + j;
+            const c = (step + 1) * ringSize + j + 1;
+            const d = step * ringSize + j + 1;
+            indices.push(a, b, d, b, c, d);
+          }
+        }
+
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setIndex(indices);
+        geometry.computeVertexNormals();
+
+        const interiorMaterial = new THREE.MeshBasicMaterial({
+          color: 0x171d26,
+          side: THREE.DoubleSide,
+          roughness: 1.0
+        });
+        const shell = new THREE.Mesh(geometry, interiorMaterial);
+        shell.frustumCulled = false;
+        shell.visible = false;
+        return shell;
       }
 
       for (const run of rawRuns) {
@@ -1252,7 +1318,19 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         exitPortal.position.copy(exitFrame.point);
         tunnelGroup.add(exitPortal);
 
-        tunnelSpans.push({ name: run.name, tStart, tEnd });
+        const shell = createTunnelInterior(tStart, tEnd, routeFrame);
+        tunnelGroup.add(shell);
+
+        tunnelSpans.push({
+          name: run.name,
+          tStart,
+          tEnd,
+          startPoint: entryFrame.point.clone(),
+          startTangent: entryFrame.tangent.clone(),
+          endPoint: exitFrame.point.clone(),
+          endTangent: exitFrame.tangent.clone(),
+          shell
+        });
       }
 
       function addStation(name, lon, lat, isHalt = false) {
