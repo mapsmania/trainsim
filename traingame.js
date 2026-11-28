@@ -1527,23 +1527,27 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     }
 
     async function loadGeoJSONFromUrl() {
-      const res = await fetch(GEOJSON_URL);
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${GEOJSON_URL}`);
-      const data = await res.json();
-      buildTrackFromGeoJSON(data);
-      TUNNELS.length = 0;  
-      routeSigns?.dispose();
+  const res = await fetch(GEOJSON_URL);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} fetching ${GEOJSON_URL}`);
+  }
 
-routeSigns = createRouteSigns({
-  THREE,
-  scene,
-  trainCurve,
-  stationStops,
-  routeEvents: ROUTE_EVENTS,
-  tunnels: TUNNELS // e.g. [{ name: 'Cavaglia Tunnel', startT: 0.42, endT: 0.48 }, ...]
-});
-routeSigns.update(progress, direction);  
-    }
+  const data = await res.json();
+
+  buildTrackFromGeoJSON(data);
+
+  TUNNELS.length = 0;
+
+  routeSigns?.dispose();
+
+  routeSigns = createRouteSigns({
+    THREE,
+    scene,
+    trainCurve
+  });
+
+  routeSigns.update(progress, direction);
+}
 
     // --- Procedural Web Audio Railway Engine ---
     const railAudio = {
