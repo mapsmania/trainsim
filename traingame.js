@@ -1,14 +1,14 @@
-    import { WeatherEffects } from 'weather-effects.js';  
-    import { UfoFlybyEvent } from 'ufo-flyby.js';
-    import { RollingBoulderEvent } from 'rolling-boulder.js';  
-    import { BirdStrikeEvent } from 'bird-strike.js'; 
-    import { LowCloudBankEvent } from 'low-cloud-bank.js';  
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+    import { WeatherEffects } from './weather-effects.js';
+import { UfoFlybyEvent } from './ufo-flyby.js';
+import { RollingBoulderEvent } from './rolling-boulder.js';
+import { BirdStrikeEvent } from './bird-strike.js';
+import { LowCloudBankEvent } from './low-cloud-bank.js';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-    const GEOJSON_URL = 'alpy.geojson';
-    const BUILDINGS_URL = 'alpbuildings.geojson';
+const GEOJSON_URL = 'alpy.geojson';
+const BUILDINGS_URL = 'alpbuildings.geojson';
     const BOUNDS = {
       south: 46.315,
       west: 10.010,
