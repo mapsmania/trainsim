@@ -1,4 +1,4 @@
-    import { WeatherEffects } from './weather-effects.js';
+import { WeatherEffects } from './weather-effects.js';
 import { UfoFlybyEvent } from './ufo-flyby.js';
 import { RollingBoulderEvent } from './rolling-boulder.js';
 import { BirdStrikeEvent } from './bird-strike.js';
