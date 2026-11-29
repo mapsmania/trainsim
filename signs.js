@@ -57,7 +57,7 @@ const MANUAL_SIGNS = [
   { dist: 19.3, speed: 20 },
   { dist: 19.7, speed: 40 },
   { dist: 20.4, speed: 20 },
-  { dist: 20.1, speed: 0 },
+  { dist: 20.1, speed: 40 },
   { dist: 21.5, speed: 20 },
   { dist: 22, speed: 40 },
   { dist: 23, speed: 60 },
