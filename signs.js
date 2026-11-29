@@ -26,7 +26,25 @@ const MANUAL_SIGNS = [
   { dist: 1.5, speed: 60 },
   { dist: 2.1, speed: 40 },
   { dist: 2.8, speed: 20 },
-  { dist: 3.5, speed: 0 }
+  { dist: 3.5, speed: 0 },
+  { dist: 3.7, speed: 20 },
+  { dist: 4.5, speed: 40 },
+  { dist: 5, speed: 60 },
+  { dist: 5.6, speed: 20 },
+  { dist: 6.4, speed: 40 },
+  { dist: 7.0, speed: 60 },
+  { dist: 7.7, speed: 80 },
+  { dist: 8.7, speed: 100 },
+  { dist: 9.1, speed: 80 },
+  { dist: 9.5, speed: 60 },
+  { dist: 9.8, speed: 40 },
+  { dist: 10.1, speed: 20 },
+  { dist: 10.3, speed: 0 },
+  { dist: 10.8, speed: 40 },
+  { dist: 11.5, speed: 60 },
+  { dist: 12.5, speed: 80 },
+  { dist: 13.5, speed: 100 },
+  { dist: 14.5, speed: 120 }
   
 ];
 
