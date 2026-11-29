@@ -30,7 +30,7 @@ const MANUAL_SIGNS = [
   { dist: 3.7, speed: 20 },
   { dist: 4.5, speed: 40 },
   { dist: 5, speed: 60 },
-  { dist: 5.6, speed: 20 },
+  { dist: 5.8, speed: 20 },
   { dist: 6.4, speed: 40 },
   { dist: 7.0, speed: 60 },
   { dist: 7.7, speed: 80 },
