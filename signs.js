@@ -44,11 +44,10 @@ const MANUAL_SIGNS = [
   { dist: 11.5, speed: 60 },
   { dist: 12.5, speed: 80 },
   { dist: 13.5, speed: 100 },
-  { dist: 14.5, speed: 120 },
-  { dist: 14.8, speed: 100 },
-  { dist: 15.2, speed: 80 },
-  { dist: 15.5, speed: 60 },
-  { dist: 16, speed: 40 },
+  { dist: 14.8, speed: 80 },
+  { dist: 15.2, speed: 60 },
+  { dist: 15.5, speed: 40 },
+  { dist: 16, speed: 20 },
   { dist: 16.5, speed: 20 }
   
 ];
