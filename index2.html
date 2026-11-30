@@ -43,6 +43,26 @@
     </div>
   </div>
 
+  <!-- Signal & passenger panel -->
+  <div id="station-panel">
+    <div id="signal-row" class="hidden">
+      <div id="signal-head">
+        <span class="sig-lamp red" id="sigRed"></span>
+        <span class="sig-lamp green" id="sigGreen"></span>
+      </div>
+      <div id="signalText">SIGNAL</div>
+    </div>
+    <div id="pax-row">
+      <div class="pax-top">
+        <span class="pax-title">👥 Passengers</span>
+        <span id="paxDelta"></span>
+      </div>
+      <div class="pax-count" id="paxCount">0</div>
+      <div class="pax-bar"><div id="paxBar"></div></div>
+      <div id="paxStatus">In service</div>
+    </div>
+  </div>
+
   <!-- Cab GPS / Route Monitor -->
   <div id="minimap-wrap">
     <div id="minimap-label">Cab GPS · Bernina Line</div>
