@@ -137,6 +137,7 @@ export function createRouteSigns({
   THREE,
   scene,
   trainCurve,
+  getGroundHeight = null,
   manualSigns = MANUAL_SIGNS,
   options = {}
 }) {
@@ -234,6 +235,13 @@ export function createRouteSigns({
   let sigClock = 0;
   let spadUntil = 0;
 
+  // Put posts on the actual terrain (falls back to just below the rail level)
+  function groundAt(x, z, railY) {
+    return typeof getGroundHeight === 'function'
+      ? getGroundHeight(x, z) - 0.03
+      : railY - 0.3;
+  }
+
   function clampDistance(distance) {
     return THREE.MathUtils.clamp(distance, 0, routeLength);
   }
@@ -316,7 +324,7 @@ export function createRouteSigns({
       CONFIG.sideOffset
     );
 
-    signGroup.position.set(position.x, point.y, position.z);
+    signGroup.position.set(position.x, groundAt(position.x, position.z, point.y), position.z);
 
     // A circle's front normal is +Z. Face it towards an approaching train.
     const facing = tangent.clone().multiplyScalar(-forwardSign);
@@ -395,7 +403,7 @@ export function createRouteSigns({
     g.name = `signal-${Math.round(distance)}-${direction}`;
 
     const position = point.clone().addScaledVector(right, 3.9);
-    g.position.set(position.x, point.y, position.z);
+    g.position.set(position.x, groundAt(position.x, position.z, point.y), position.z);
 
     const facing = tangent.clone().multiplyScalar(-forwardSign);
     g.rotation.y = Math.atan2(facing.x, facing.z);
