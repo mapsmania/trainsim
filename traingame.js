@@ -160,6 +160,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     // --- Three.js Setup ---
     const DAY_SKY_HEX = 0x9ec5e6;
+    const DAY_HAZE_HEX = 0xa8cce8;
     const TUNNEL_SKY_HEX = 0x030406;
     const DAY_SUN_INTENSITY = 2.0;
     const TUNNEL_SUN_INTENSITY = 0.0;
@@ -168,7 +169,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(DAY_SKY_HEX);
-    scene.fog = new THREE.FogExp2(DAY_SKY_HEX, 0.00011);
+    scene.fog = new THREE.FogExp2(DAY_HAZE_HEX, 0.000105);
 
     const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 1, 25000);
     camera.position.set(0, 3200, 3500);
@@ -179,6 +180,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     renderer.shadowMap.enabled = true;
     renderer.localClippingEnabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.95;
     document.body.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -215,6 +218,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const _sunFocus = new THREE.Vector3();
     const _sunForward = new THREE.Vector3();
     const _daySkyColor = new THREE.Color(DAY_SKY_HEX);
+    const _dayHazeColor = new THREE.Color(DAY_HAZE_HEX);
     const _tunnelSkyColor = new THREE.Color(TUNNEL_SKY_HEX);
     const _exitWorldPos = new THREE.Vector3();
     const _exitProjected = new THREE.Vector3();
@@ -268,8 +272,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       tunnelEnvBlend = THREE.MathUtils.damp(tunnelEnvBlend, activeTunnel ? 1 : 0, 14.0, dt);
       scene.background.copy(_daySkyColor);
       if (scene.fog && scene.fog.color) {
-        scene.fog.color.copy(_daySkyColor);
-        scene.fog.density = 0.00011;
+        scene.fog.color.copy(_dayHazeColor);
+        scene.fog.density = 0.000105;
       }
       sun.intensity = DAY_SUN_INTENSITY;
       hemiLight.intensity = DAY_HEMI_INTENSITY;
@@ -549,14 +553,182 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     let terrainField = null;
     let terrainGeometry = null;
 
-    function refreshTerrainMesh() {
+    function hash2D(ix, iz) {
+      let h = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
+
+    function valueNoise2D(x, z) {
+      const ix = Math.floor(x);
+      const iz = Math.floor(z);
+      const fx = x - ix;
+      const fz = z - iz;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uz = fz * fz * (3 - 2 * fz);
+
+      const a = hash2D(ix, iz);
+      const b = hash2D(ix + 1, iz);
+      const c = hash2D(ix, iz + 1);
+      const d = hash2D(ix + 1, iz + 1);
+
+      return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+    }
+
+    function fbm2D(x, z) {
+      return (
+        0.6 * valueNoise2D(x, z) +
+        0.28 * valueNoise2D(x * 2.13 + 11.7, z * 2.13 - 5.3) +
+        0.12 * valueNoise2D(x * 4.31 - 19.1, z * 4.31 + 17.4)
+      );
+    }
+
+    function computeBakedSunAndAO(hf) {
+      const { cols, rows, x0, z0, stepX, stepZ, heights } = hf;
+      const factor = new Float32Array(cols * rows);
+
+      const sunDir = SUN_OFFSET.clone().normalize();
+      const horizLen = Math.hypot(sunDir.x, sunDir.z) || 1;
+      const stepDist = Math.max(stepX, stepZ) * 1.25;
+      const maxMarchDist = 2600;
+      const steps = Math.ceil(maxMarchDist / stepDist);
+
+      for (let iz = 0; iz < rows; iz++) {
+        const vz = z0 + iz * stepZ;
+        for (let ix = 0; ix < cols; ix++) {
+          const idx = iz * cols + ix;
+          const vx = x0 + ix * stepX;
+          const h0 = heights[idx];
+
+          // 1. Ray-march toward the sun across the heightfield
+          let occluded = 0;
+          for (let s = 1; s <= steps; s++) {
+            const dist = s * stepDist;
+            const sx = vx + (sunDir.x / horizLen) * dist;
+            const sz = vz + (sunDir.z / horizLen) * dist;
+            if (sx < x0 || sx > x0 + (cols - 1) * stepX || sz < z0 || sz > z0 + (rows - 1) * stepZ) {
+              break;
+            }
+            const rayH = h0 + sunDir.y * dist;
+            const terrH = sampleHeight(hf, sx, sz, heights);
+            const diff = terrH - rayH;
+            if (diff > 0) {
+              occluded = Math.max(occluded, THREE.MathUtils.clamp(diff / 28, 0, 1));
+              if (occluded >= 0.92) break;
+            }
+          }
+
+          // 2. Cheap local valley / concavity ambient occlusion
+          const r1 = 18;
+          const r2 = 55;
+          const avgNear = (
+            sampleHeight(hf, vx + r1, vz, heights) +
+            sampleHeight(hf, vx - r1, vz, heights) +
+            sampleHeight(hf, vx, vz + r1, heights) +
+            sampleHeight(hf, vx, vz - r1, heights)
+          ) * 0.25;
+          const avgMid = (
+            sampleHeight(hf, vx + r2, vz + r2, heights) +
+            sampleHeight(hf, vx - r2, vz + r2, heights) +
+            sampleHeight(hf, vx + r2, vz - r2, heights) +
+            sampleHeight(hf, vx - r2, vz - r2, heights)
+          ) * 0.25;
+
+          const hollow = Math.max(0, (avgNear - h0) * 0.014 + (avgMid - h0) * 0.006);
+          const ao = THREE.MathUtils.clamp(1 - hollow, 0.72, 1.0);
+          const sunFactor = 1 - occluded * 0.52;
+
+          factor[idx] = THREE.MathUtils.clamp(sunFactor * ao, 0.36, 1.05);
+        }
+      }
+
+      return factor;
+    }
+
+    function applyTerrainColorsAndShadows() {
       if (!terrainGeometry || !terrainField) return;
+
+      const hf = terrainField;
+      const { cols, rows, x0, z0, stepX, stepZ, heights, original } = hf;
       const pos = terrainGeometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) pos.setY(i, terrainField.heights[i]);
+      const colAttr = terrainGeometry.attributes.color;
+      const lightFactor = computeBakedSunAndAO(hf);
+
+      const valleyGrass = new THREE.Color(0x3a6b35);
+      const subalpineGrass = new THREE.Color(0x588157);
+      const screeColor = new THREE.Color(0x7d7970);
+      const rockColor = new THREE.Color(0x6e6b64);
+      const snowColor = new THREE.Color(0xf1f5f9);
+      const gravelColor = new THREE.Color(0x77736b);
+      const c = new THREE.Color();
+
+      for (let iz = 0; iz < rows; iz++) {
+        const vz = z0 + iz * stepZ;
+        const ixPrev = Math.max(0, iz - 1);
+        const ixNext = Math.min(rows - 1, iz + 1);
+        const dzSpan = Math.max(1e-4, (ixNext - ixPrev) * stepZ);
+
+        for (let ix = 0; ix < cols; ix++) {
+          const idx = iz * cols + ix;
+          const vx = x0 + ix * stepX;
+          const elev = heights[idx];
+
+          const xL = Math.max(0, ix - 1);
+          const xR = Math.min(cols - 1, ix + 1);
+          const dxSpan = Math.max(1e-4, (xR - xL) * stepX);
+
+          const dhdx = (heights[iz * cols + xR] - heights[iz * cols + xL]) / dxSpan;
+          const dhdz = (heights[ixNext * cols + ix] - heights[ixPrev * cols + ix]) / dzSpan;
+          const slope = Math.hypot(dhdx, dhdz);
+
+          const nBroad = fbm2D(vx * 0.0022, vz * 0.0022);
+          const nFine = fbm2D(vx * 0.015 + 4.2, vz * 0.015 - 9.1);
+
+          // Smooth elevation blend from valley meadow to subalpine pasture
+          const tMeadow = THREE.MathUtils.smoothstep(elev + (nBroad - 0.5) * 140, 1100, 1750);
+          c.copy(valleyGrass).lerp(subalpineGrass, tMeadow);
+
+          // Scree / alpine debris blend before full rock & snow
+          const screeBand = THREE.MathUtils.smoothstep(elev + (nBroad - 0.5) * 180, 1750, 2200);
+          c.lerp(screeColor, screeBand * 0.65);
+
+          // Steep slopes shed soil and grass in favour of rock
+          const rockSlope = THREE.MathUtils.smoothstep(slope, 0.32, 0.78);
+          c.lerp(rockColor, THREE.MathUtils.clamp(rockSlope + screeBand * 0.25, 0, 1));
+
+          // Noisy snowline, reduced on steep faces where snow slides off
+          const snowLine = 2320 + (nBroad - 0.5) * 220 + (nFine - 0.5) * 65;
+          const slopeSnowSuppress = 1 - THREE.MathUtils.smoothstep(slope, 0.45, 0.95) * 0.75;
+          const snowAmount = THREE.MathUtils.smoothstep(elev, snowLine - 110, snowLine + 110) * slopeSnowSuppress;
+          c.lerp(snowColor, snowAmount);
+
+          // Gravel tint where fitTrackToTerrain carved or filled the formation
+          const carveDelta = Math.abs(heights[idx] - original[idx]);
+          if (carveDelta > 0.04) {
+            const gravelMix = THREE.MathUtils.clamp((carveDelta - 0.04) / 0.6, 0, 1) * 0.85;
+            c.lerp(gravelColor, gravelMix);
+          }
+
+          // Apply baked sun & AO
+          const shade = lightFactor[idx];
+          c.r *= shade;
+          c.g *= shade;
+          c.b *= shade;
+
+          colAttr.setXYZ(idx, c.r, c.g, c.b);
+          pos.setY(idx, elev);
+        }
+      }
+
       pos.needsUpdate = true;
+      colAttr.needsUpdate = true;
       terrainGeometry.computeVertexNormals();
       terrainGeometry.computeBoundingBox();
       terrainGeometry.computeBoundingSphere();
+    }
+
+    function refreshTerrainMesh() {
+      applyTerrainColorsAndShadows();
     }
 
     function buildTerrainMesh() {
@@ -576,7 +748,6 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       const pos = geo.attributes.position;
       const heights = new Float32Array(pos.count);
       const colors = new Float32Array(pos.count * 3);
-      const color = new THREE.Color();
 
       for (let i = 0; i < pos.count; i++) {
         const vx = pos.getX(i) + centerX;
@@ -586,18 +757,9 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         const elev = getElevationAtLonLat(lon, lat);
         pos.setXYZ(i, vx, elev, vz);
         heights[i] = elev;
-
-        if (elev < 1200) color.setHex(0x3a6b35);
-        else if (elev < 1850) color.setHex(0x588157);
-        else if (elev < 2450) color.setHex(0x8c8a82);
-        else color.setHex(0xf1f5f9);
-        colors[i * 3] = color.r;
-        colors[i * 3 + 1] = color.g;
-        colors[i * 3 + 2] = color.b;
       }
 
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      geo.computeVertexNormals();
 
       terrainGeometry = geo;
       terrainField = createHeightfield({
@@ -620,6 +782,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           console.warn('Terrain grid does not match mesh vertex order at', probe);
         }
       }
+
+      applyTerrainColorsAndShadows();
 
       const mat = new THREE.MeshStandardMaterial({
         vertexColors: true,
