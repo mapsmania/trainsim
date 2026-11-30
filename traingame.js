@@ -4,7 +4,7 @@ import { RollingBoulderEvent } from './rolling-boulder.js';
 import { BirdStrikeEvent } from './bird-strike.js';
 import { LowCloudBankEvent } from './low-cloud-bank.js';
 import { createRouteSigns } from './signs.js';
-import { createbuildings } from './swiss-buildings.js';
+import { createSwissBuildings } from './swiss-buildings.js';
 import { createHeightfield, sampleHeight, sampleOriginalHeight, fitTrackToTerrain } from './terrain-fit.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
