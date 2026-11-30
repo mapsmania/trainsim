@@ -44,6 +44,15 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const limitRoundelEl = document.getElementById('limit-roundel');
     const speedWarningEl = document.getElementById('speed-warning');
     const speedWarningTextEl = document.getElementById('speedWarningText');
+    const signalRowEl = document.getElementById('signal-row');
+    const sigRedEl = document.getElementById('sigRed');
+    const sigGreenEl = document.getElementById('sigGreen');
+    const signalTextEl = document.getElementById('signalText');
+    const paxRowEl = document.getElementById('pax-row');
+    const paxCountEl = document.getElementById('paxCount');
+    const paxDeltaEl = document.getElementById('paxDelta');
+    const paxBarEl = document.getElementById('paxBar');
+    const paxStatusEl = document.getElementById('paxStatus');
     const altBarEl = document.getElementById('altBar');
     const routeBarEl = document.getElementById('routeBar');
 
@@ -1884,6 +1893,58 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       return ((value % 1) + 1) % 1;
     }
 
+    // --- Signals & passenger boarding HUD ---
+    function updateSignalHud(dt) {
+      if (!routeSigns) return;
+      const s = routeSigns.updateSignals(progress, direction, currentSpeedKmh, dt);
+      const sg = s.signal;
+
+      const showSignal = s.spad || (sg && sg.distance <= s.hudRange);
+      signalRowEl.classList.toggle('hidden', !showSignal);
+
+      if (showSignal) {
+        const isRed = s.spad || sg.state === 'red';
+        sigRedEl.classList.toggle('lit', isRed);
+        sigGreenEl.classList.toggle('lit', !isRed);
+        signalTextEl.className = '';
+
+        if (s.spad) {
+          signalTextEl.textContent = 'Signal passed at danger!';
+          signalTextEl.classList.add('spad');
+        } else if (sg.state === 'green') {
+          signalTextEl.textContent = 'Signal clear — proceed';
+          signalTextEl.classList.add('clear');
+        } else if (sg.dwelling) {
+          signalTextEl.textContent = `Stopped — clears in ${Math.ceil(sg.holdRemaining)} s`;
+          signalTextEl.classList.add('danger');
+        } else if (sg.distance <= s.stopWindow) {
+          signalTextEl.textContent = `Signal at danger — stop (${Math.round(sg.distance)} m)`;
+          signalTextEl.classList.add('danger');
+        } else {
+          signalTextEl.textContent = `Signal at danger · ${Math.round(sg.distance)} m`;
+          signalTextEl.classList.add('danger');
+        }
+      }
+
+      const px = s.passengers;
+      paxCountEl.textContent = px.onboard;
+      paxBarEl.style.width = `${Math.min(100, (px.onboard / px.capacity) * 100)}%`;
+      paxDeltaEl.textContent = (px.alighted || px.boarded)
+        ? `−${px.alighted}  +${px.boarded}`
+        : '';
+
+      const statusText = {
+        'doors-open': '🚪 Doors open',
+        'exchange': '🧳 Passengers boarding',
+        'closing': '🚪 Doors closing',
+        'ready': '✔ Doors closed — ready',
+        'idle': 'In service'
+      };
+      paxStatusEl.textContent = statusText[px.phase];
+      paxRowEl.classList.toggle('active', px.phase === 'doors-open' || px.phase === 'exchange');
+      paxRowEl.classList.toggle('closing', px.phase === 'closing');
+    }
+
     // --- Speed limit advisory (too fast / too slow) ---
     let advisoryState = 'ok';
     let advisoryCandidate = 'ok';
@@ -1926,7 +1987,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         const target = Math.round(status.approaching === 'down' || status.approaching === 'stop'
           ? status.maxKmh / 1.1 : status.limitKmh);
         speedWarningTextEl.textContent = status.approaching === 'stop'
-          ? 'Too fast — slow for stop'
+          ? 'Too fast — stop at signal'
           : `Too fast — limit ${target}`;
       } else if (advisoryState === 'slow') {
         speedWarningTextEl.textContent = `Too slow — limit ${status.limitKmh}`;
@@ -2027,6 +2088,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         updateTransitProgress(progress);
         routeSigns?.update(progress, direction);
         updateSpeedAdvisory(dt);
+        updateSignalHud(dt);
 
         if (now - lastMinimapUpdate > 80) {
           lastMinimapUpdate = now;
