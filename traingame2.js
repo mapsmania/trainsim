@@ -4,6 +4,7 @@ import { RollingBoulderEvent } from './rolling-boulder.js';
 import { BirdStrikeEvent } from './bird-strike.js';
 import { LowCloudBankEvent } from './low-cloud-bank.js';
 import { createRouteSigns } from './signs2.js';
+import { createHeightfield, sampleHeight, sampleOriginalHeight, fitTrackToTerrain } from './terrain-fit.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -21,6 +22,13 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       lon: 10.045
     };
     const ZOOM = 13;
+
+    const STATIONS = [
+      { name: 'POSCHIAVO', lon: 10.0545, lat: 46.32465, isHalt: false },
+      { name: 'PRIVILASCO', lon: 10.0574, lat: 46.3347, isHalt: true },
+      { name: 'CADERA', lon: 10.0566, lat: 46.3518, isHalt: true },
+      { name: 'CAVAGLIA', lon: 10.046274, lat: 46.3642466, isHalt: false }
+    ];
 
     const routeProgressFillEl = document.getElementById('route-progress-fill');
     const routeTrainDotEl = document.getElementById('route-train-dot');
@@ -315,10 +323,22 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       ];
     }
 
-    const getGroundHeight = (x, z) => {
+    // Height of the terrain MESH that is actually drawn (after the track formation is cut in).
+    // Use this for everything placed on the ground: trees, buildings, stations, signs, events.
+    function getTerrainHeight(x, z) {
+      if (terrainField) return sampleHeight(terrainField, x, z);
       const [lon, lat] = localToLonLat(x, z);
       return getElevationAtLonLat(lon, lat);
-    };
+    }
+
+    // Height of the natural ground before any cutting / filling.
+    function getOriginalTerrainHeight(x, z) {
+      if (terrainField) return sampleOriginalHeight(terrainField, x, z);
+      const [lon, lat] = localToLonLat(x, z);
+      return getElevationAtLonLat(lon, lat);
+    }
+
+    const getGroundHeight = (x, z) => getTerrainHeight(x, z);
 
     function lonToTileX(lon, z) {
       return Math.floor(((lon + 180) / 360) * Math.pow(2, z));
@@ -526,6 +546,18 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     // --- Build 3D Terrain Mesh ---
     let terrainMeshMaterial = null;
+    let terrainField = null;
+    let terrainGeometry = null;
+
+    function refreshTerrainMesh() {
+      if (!terrainGeometry || !terrainField) return;
+      const pos = terrainGeometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setY(i, terrainField.heights[i]);
+      pos.needsUpdate = true;
+      terrainGeometry.computeVertexNormals();
+      terrainGeometry.computeBoundingBox();
+      terrainGeometry.computeBoundingSphere();
+    }
 
     function buildTerrainMesh() {
       const segX = 520;
@@ -542,6 +574,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       geo.rotateX(-Math.PI / 2);
 
       const pos = geo.attributes.position;
+      const heights = new Float32Array(pos.count);
       const colors = new Float32Array(pos.count * 3);
       const color = new THREE.Color();
 
@@ -552,6 +585,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
         const elev = getElevationAtLonLat(lon, lat);
         pos.setXYZ(i, vx, elev, vz);
+        heights[i] = elev;
 
         if (elev < 1200) color.setHex(0x3a6b35);
         else if (elev < 1850) color.setHex(0x588157);
@@ -564,6 +598,28 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
       geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
       geo.computeVertexNormals();
+
+      terrainGeometry = geo;
+      terrainField = createHeightfield({
+        x0: sw.x,
+        z0: ne.z,
+        stepX: width / segX,
+        stepZ: depth / segZ,
+        cols: segX + 1,
+        rows: segZ + 1,
+        heights
+      });
+
+      // Sanity check: the grid maths must agree with the mesh's vertex order.
+      for (const probe of [0, segX, Math.floor(pos.count / 2), pos.count - 1]) {
+        const ix = probe % (segX + 1);
+        const iz = Math.floor(probe / (segX + 1));
+        const ex = terrainField.x0 + ix * terrainField.stepX;
+        const ez = terrainField.z0 + iz * terrainField.stepZ;
+        if (Math.abs(pos.getX(probe) - ex) > 0.5 || Math.abs(pos.getZ(probe) - ez) > 0.5) {
+          console.warn('Terrain grid does not match mesh vertex order at', probe);
+        }
+      }
 
       const mat = new THREE.MeshStandardMaterial({
         vertexColors: true,
@@ -633,14 +689,14 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         const x = sw.x + rand() * (ne.x - sw.x);
         const z = ne.z + rand() * (sw.z - ne.z);
         const [lon, lat] = localToLonLat(x, z);
-        const elev = getElevationAtLonLat(lon, lat);
+        const elev = getTerrainHeight(x, z);
 
         if (elev > 2050) continue;
         const densityProb = elev < 1650 ? 0.92 : Math.max(0.08, (2050 - elev) / 420);
         if (rand() > densityProb) continue;
 
-        const hRight = getElevationAtLonLat(lon + 0.00012, lat);
-        const hUp = getElevationAtLonLat(lon, lat + 0.00009);
+        const hRight = getTerrainHeight(x + 9.2, z);
+        const hUp = getTerrainHeight(x, z - 10.0);
         const slope = Math.hypot((hRight - elev) / 9.2, (hUp - elev) / 10.0);
         if (slope > 0.72) continue;
 
@@ -917,22 +973,33 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         shape.holes.push(hole);
       }
 
+      // Sample the real terrain mesh around the footprint so buildings sit properly on slopes:
+      // floor at the average ground level, foundation reaching down to the lowest corner.
+      let gMin = Infinity, gSum = 0, gCount = 0;
+      const sampleGround = (x, z) => {
+        const g = getTerrainHeight(x, z);
+        gMin = Math.min(gMin, g);
+        gSum += g;
+        gCount++;
+      };
+      let cx = 0, cz = 0;
+      for (let i = 0; i < outer.length - 1; i++) {
+        const l = lonLatToLocal(outer[i][0], outer[i][1]);
+        sampleGround(l.x, l.z);
+        cx += l.x; cz += l.z;
+      }
+      sampleGround(cx / (outer.length - 1), cz / (outer.length - 1));
+
+      const baseHeight = gSum / gCount + 0.12;
+      const bottomY = gMin - 0.6;
+
       const wallGeometry = new THREE.ExtrudeGeometry(shape, {
-        depth: height,
+        depth: baseHeight + height - bottomY,
         bevelEnabled: false,
         curveSegments: 1
       });
       wallGeometry.rotateX(-Math.PI / 2);
-
-      let lonSum = 0, latSum = 0, count = outer.length - 1;
-      for (let i = 0; i < count; i++) {
-        lonSum += outer[i][0];
-        latSum += outer[i][1];
-      }
-      const lon = lonSum / count;
-      const lat = latSum / count;
-      const baseHeight = getElevationAtLonLat(lon, lat) + 0.12;
-      wallGeometry.translate(0, baseHeight, 0);
+      wallGeometry.translate(0, bottomY, 0);
       wallGeometry.computeVertexNormals();
 
       const roofGeometry = makeBuildingRoofGeometry(outer, baseHeight, height, properties);
@@ -1145,24 +1212,37 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         i++;
       }
 
-      for (const run of rawRuns) {
-        const entryIdx = Math.max(0, run.startIdx - 1);
-        const exitIdx = Math.min(rawPoints.length - 1, run.endIdx + 1);
-        const yStart = rawPoints[entryIdx].y;
-        const yEnd = rawPoints[exitIdx].y;
-        const spanLen = Math.max(1, run.endIdx - run.startIdx);
-
-        for (let k = run.startIdx; k <= run.endIdx; k++) {
-          const frac = (k - run.startIdx) / spanLen;
-          rawPoints[k].y = THREE.MathUtils.lerp(yStart, yEnd, frac);
+      // Dense track points, each flagged if it lies inside a tunnel so the terrain
+      // is never cut through a mountain.
+      const dense = [];
+      for (let k = 0; k < rawPoints.length - 1; k++) {
+        const a = rawPoints[k];
+        const b = rawPoints[k + 1];
+        const inTunnel = Boolean(coords[k].isTunnel && coords[k + 1].isTunnel);
+        const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 8));
+        for (let st = 0; st < steps; st++) {
+          const p = a.clone().lerp(b, st / steps);
+          dense.push({ x: p.x, y: p.y, z: p.z, tunnel: inTunnel });
         }
       }
+      const lastRaw = rawPoints[rawPoints.length - 1];
+      dense.push({
+        x: lastRaw.x, y: lastRaw.y, z: lastRaw.z,
+        tunnel: Boolean(coords[coords.length - 1].isTunnel)
+      });
 
-      for (const pt of rawPoints) {
-        pt.y += 0.85;
+      if (terrainField) {
+        // Smooth the profile, level a formation into the terrain along the track
+        // (wider at stations), then snap the track to the mesh that is drawn.
+        const stationXZ = STATIONS.map(s => lonLatToLocal(s.lon, s.lat));
+        const fit = fitTrackToTerrain(terrainField, dense, stationXZ);
+        refreshTerrainMesh();
+        console.info(`Terrain fitted to track (${fit.changedVertices} vertices adjusted).`);
+      } else {
+        for (const p of dense) if (!p.tunnel) p.y += 0.85;
       }
 
-      const densePoints = densifyTrackPoints(rawPoints, 8);
+      const densePoints = dense.map(p => new THREE.Vector3(p.x, p.y, p.z));
       trainCurve = new THREE.CatmullRomCurve3(
         densePoints,
         false,
@@ -1360,10 +1440,9 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
         const testRight = point.clone().addScaledVector(lateral, 6);
         const testLeft = point.clone().addScaledVector(lateral, -6);
-        const [rLon, rLat] = localToLonLat(testRight.x, testRight.z);
-        const [lLon, lLat] = localToLonLat(testLeft.x, testLeft.z);
-        const dropRight = Math.abs(getElevationAtLonLat(rLon, rLat) - point.y);
-        const dropLeft = Math.abs(getElevationAtLonLat(lLon, lLat) - point.y);
+        const groundHere = getOriginalTerrainHeight(point.x, point.z);
+        const dropRight = Math.abs(getOriginalTerrainHeight(testRight.x, testRight.z) - groundHere);
+        const dropLeft = Math.abs(getOriginalTerrainHeight(testLeft.x, testLeft.z) - groundHere);
         const side = dropRight <= dropLeft ? 1 : -1;
 
         const yaw = Math.atan2(tangent.x, tangent.z);
@@ -1397,8 +1476,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         const worldBldgPos = new THREE.Vector3(bldgOffsetX, 0, -2)
           .applyAxisAngle(up, yaw)
           .add(point);
-        const [bLon, bLat] = localToLonLat(worldBldgPos.x, worldBldgPos.z);
-        const groundY = getElevationAtLonLat(bLon, bLat);
+        const groundY = getTerrainHeight(worldBldgPos.x, worldBldgPos.z);
         const floorLocalY = THREE.MathUtils.clamp(groundY - point.y, -4.0, 2.0);
 
         const bldgW = isHalt ? 4.2 : 8.5;
@@ -1454,10 +1532,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
       stationGroup.clear();
       stationStops.length = 0;
-      addStation('POSCHIAVO', 10.0545, 46.32465, false);
-      addStation('PRIVILASCO', 10.0574, 46.3347, true);
-      addStation('CADERA', 10.0566, 46.3518, true);
-      addStation('CAVAGLIA', 10.046274, 46.3642466, false);
+      for (const s of STATIONS) addStation(s.name, s.lon, s.lat, s.isHalt);
 
       renderTransitLine();
       updateTransitProgress(0);
@@ -1557,7 +1632,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
   routeSigns = createRouteSigns({
     THREE,
     scene,
-    trainCurve
+    trainCurve,
+    getGroundHeight
   });
 
   routeSigns.update(progress, direction);
