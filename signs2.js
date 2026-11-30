@@ -19,6 +19,10 @@
 // All distances are metres and all speed limits are km/h.
 
 // Add speed signs here using the HUD percentage (`dist`, e.g. 1.6 = 1.6%).
+// Entries with speed 0 become signals. Add a `station` name to label the stop on the HUD,
+// Optional per-stop fields: station (name), dwell (seconds), alight [minFraction, maxFraction],
+// board [minPeople, maxPeople], terminusDir (1 or -1: everyone alights when arriving in that
+// direction, nobody boards), passengers: false (signal stop with no boarding).
 const MANUAL_SIGNS = [
   { dist: 0.1, speed: 20 },
   { dist: 0.5, speed: 30 },
@@ -26,7 +30,7 @@ const MANUAL_SIGNS = [
   { dist: 1.5, speed: 60 },
   { dist: 2.1, speed: 40 },
   { dist: 2.8, speed: 20 },
-  { dist: 3.5, speed: 0 },
+  { dist: 3.5, speed: 0, station: 'POSCHIAVO', dwell: 8, alight: [0, 0], board: [30, 45], terminusDir: -1 },
   { dist: 3.7, speed: 20 },
   { dist: 4.5, speed: 40 },
   { dist: 5, speed: 60 },
@@ -39,7 +43,7 @@ const MANUAL_SIGNS = [
   { dist: 9.5, speed: 60 },
   { dist: 9.8, speed: 40 },
   { dist: 10.1, speed: 20 },
-  { dist: 10.3, speed: 0 },
+  { dist: 10.3, speed: 0, station: 'PRIVILASCO', dwell: 5, alight: [0.1, 0.2], board: [2, 8] },
   { dist: 10.8, speed: 40 },
   { dist: 11.5, speed: 60 },
   { dist: 12.5, speed: 80 },
@@ -58,6 +62,7 @@ const MANUAL_SIGNS = [
   { dist: 19.7, speed: 40 },
   { dist: 20.4, speed: 20 },
   { dist: 20.1, speed: 40 },
+  { dist: 21.1, speed: 0, station: 'CADERA', dwell: 5, alight: [0.1, 0.25], board: [3, 10] },
   { dist: 21.5, speed: 20 },
   { dist: 22, speed: 40 },
   { dist: 23, speed: 60 },
@@ -94,7 +99,7 @@ const MANUAL_SIGNS = [
   { dist: 57.8, speed: 60 },
   { dist: 58.9, speed: 40 },
   { dist: 60, speed: 20 },
-  { dist: 60.5, speed: 0 },
+  { dist: 60.5, speed: 0, station: 'CAVAGLIA', dwell: 10, alight: [0.25, 0.4], board: [4, 12], terminusDir: 1 },
   { dist: 61, speed: 40 },
   { dist: 62.2, speed: 60 },
   { dist: 63.2, speed: 80 },
@@ -125,7 +130,7 @@ const MANUAL_SIGNS = [
   { dist: 97.5, speed: 60 },
   { dist: 98.5, speed: 40 },
   { dist: 99, speed: 20 },
-  { dist: 99.5, speed: 0 }
+  { dist: 99.5, speed: 0, station: 'END OF LINE', passengers: false, dwell: 4 }
 ];
 
 export function createRouteSigns({
@@ -157,7 +162,7 @@ export function createRouteSigns({
     stopSpeedKmh: 1.5,        // below this counts as "stopped"
     resetMetres: 60,          // signal returns to red once you're this far past it
     hudRangeMetres: 800,      // signal shows on the HUD within this range
-    startingPassengers: 24,
+    startingPassengers: 0,
     passengerCapacity: 160,
     ...(options.signals || {})
   };
@@ -375,7 +380,7 @@ export function createRouteSigns({
     sg.greenGlow.material.opacity = red ? 0 : 0.95;
   }
 
-  function addOneSignal({ distance, direction, label = 'Signal' }) {
+  function addOneSignal({ distance, direction, label = 'Signal', stop = {} }) {
     if (distance < 2 || distance > routeLength - 2) return;
 
     const point = pointAtDistance(distance);
@@ -446,6 +451,9 @@ export function createRouteSigns({
       value: 0,
       isSignal: true,
       label,
+      station: stop.station || null,
+      stop,
+      dwell: stop.dwell ?? SIGNALS.dwellSeconds,
       state: 'red',
       dwellT: 0,
       plan: null,
@@ -485,7 +493,12 @@ export function createRouteSigns({
     for (const dir of dirs) {
       if (isStop) {
         // 0 km/h entries become red/green signals instead of speed boards
-        addOneSignal({ distance, direction: dir, label: entry.label || 'Signal' });
+        addOneSignal({
+          distance,
+          direction: dir,
+          label: entry.label || 'Signal',
+          stop: entry
+        });
       } else {
         addOneSign({
           distance,
@@ -685,16 +698,29 @@ export function createRouteSigns({
   const ease = x => x * x * (3 - 2 * x);
   const clamp01 = x => THREE.MathUtils.clamp(x, 0, 1);
 
+  function randBetween(range, fallback) {
+    const [a, b] = Array.isArray(range) ? range : fallback;
+    return a + Math.random() * (b - a);
+  }
+
   function makePlan(sg) {
     const start = onboard;
-    const terminus = !signalRecords.some(o =>
-      o !== sg && o.direction === sg.direction &&
-      (o.distance - sg.distance) * sg.direction > 0
-    );
-    const alight = terminus ? start : Math.round(start * (0.25 + Math.random() * 0.25));
+    const stop = sg.stop || {};
+
+    if (stop.passengers === false) {
+      return { start, alight: 0, board: 0, none: true, committed: false };
+    }
+
+    const isTerminus = stop.terminusDir !== undefined &&
+      Number(stop.terminusDir) === sg.direction;
+    const alight = isTerminus
+      ? start
+      : Math.round(start * randBetween(stop.alight, [0.25, 0.5]));
     const room = SIGNALS.passengerCapacity - (start - alight);
-    const board = terminus ? 0 : Math.max(0, Math.min(room, 8 + Math.floor(Math.random() * 22)));
-    return { start, alight, board, committed: false };
+    const board = isTerminus
+      ? 0
+      : Math.max(0, Math.min(room, Math.round(randBetween(stop.board, [8, 29]))));
+    return { start, alight, board, none: false, committed: false };
   }
 
   function planAt(plan, p) {
@@ -710,7 +736,7 @@ export function createRouteSigns({
   function resetSignal(sg) {
     if (sg.plan && !sg.plan.committed) {
       // Left before the doors finished: keep whatever had happened so far
-      const q = planAt(sg.plan, clamp01(sg.dwellT / SIGNALS.dwellSeconds));
+      const q = planAt(sg.plan, clamp01(sg.dwellT / sg.dwell));
       onboard = q.count;
     }
     sg.plan = null;
@@ -760,7 +786,7 @@ export function createRouteSigns({
         nearest.dwellT += dt;
         dwelling = true;
 
-        if (nearest.dwellT >= SIGNALS.dwellSeconds) {
+        if (nearest.dwellT >= nearest.dwell) {
           const q = planAt(nearest.plan, 1);
           onboard = q.count;
           nearest.plan.committed = true;
@@ -770,12 +796,13 @@ export function createRouteSigns({
       }
 
       if (nearest.plan) {
-        const p = clamp01(nearest.dwellT / SIGNALS.dwellSeconds);
+        const p = clamp01(nearest.dwellT / nearest.dwell);
         const q = planAt(nearest.plan, p);
         shown = nearest.plan.committed ? onboard : q.count;
         alighted = q.alighted;
         boarded = q.boarded;
         if (nearest.plan.committed) phase = 'ready';
+        else if (nearest.plan.none) phase = 'holding';
         else if (p < 0.1) phase = 'doors-open';
         else if (p < 0.85) phase = 'exchange';
         else phase = 'closing';
@@ -791,8 +818,9 @@ export function createRouteSigns({
       signal: nearest ? {
         distance: nearestAhead,
         state: nearest.state,
+        station: nearest.station,
         dwelling,
-        holdRemaining: Math.max(0, SIGNALS.dwellSeconds - nearest.dwellT)
+        holdRemaining: Math.max(0, nearest.dwell - nearest.dwellT)
       } : null,
       spad: sigClock < spadUntil,
       stopWindow: SIGNALS.stopWindowMetres,
