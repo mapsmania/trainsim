@@ -150,6 +150,18 @@ export function createRouteSigns({
   };
 
   // Speed-advisory tuning (used by getSpeedStatus)
+  // Signal / station-stop tuning (speed 0 entries become signals)
+  const SIGNALS = {
+    dwellSeconds: 7,          // how long you must stand at the red before it clears
+    stopWindowMetres: 80,     // must be stopped within this distance BEFORE the signal
+    stopSpeedKmh: 1.5,        // below this counts as "stopped"
+    resetMetres: 60,          // signal returns to red once you're this far past it
+    hudRangeMetres: 800,      // signal shows on the HUD within this range
+    startingPassengers: 24,
+    passengerCapacity: 160,
+    ...(options.signals || {})
+  };
+
   const ADVISORY = {
     tolerance: 0.10,        // +/-10% before a warning shows
     minToleranceKmh: 3,     // ...but never tighter than 3 km/h (matters for 20/40 zones)
@@ -188,6 +200,34 @@ export function createRouteSigns({
 
   const footGeometry = new THREE.BoxGeometry(0.34, 0.12, 0.34);
   const boardGeometry = new THREE.CircleGeometry(0.66, 40);
+
+  // Signal assets
+  const SIGNAL_POST_H = 3.7;
+  const signalPostGeometry = new THREE.CylinderGeometry(0.07, 0.09, SIGNAL_POST_H, 8);
+  const signalHousingGeometry = new THREE.BoxGeometry(0.55, 1.25, 0.32);
+  const signalLampGeometry = new THREE.SphereGeometry(0.17, 16, 12);
+  const signalHousingMaterial = new THREE.MeshStandardMaterial({
+    color: 0x0d1013, roughness: 0.6, metalness: 0.3
+  });
+
+  const signalGlowTexture = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.3, 'rgba(255,255,255,0.45)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+
+  const signalRecords = [];
+  let onboard = SIGNALS.startingPassengers;
+  let lastStop = null;   // { alighted, boarded, until }
+  let sigClock = 0;
+  let spadUntil = 0;
 
   function clampDistance(distance) {
     return THREE.MathUtils.clamp(distance, 0, routeLength);
@@ -326,6 +366,99 @@ export function createRouteSigns({
     return record;
   }
 
+  function setSignalState(sg, state) {
+    sg.state = state;
+    const red = state === 'red';
+    sg.redMat.emissiveIntensity = red ? 2.4 : 0.03;
+    sg.greenMat.emissiveIntensity = red ? 0.03 : 2.4;
+    sg.redGlow.material.opacity = red ? 0.95 : 0;
+    sg.greenGlow.material.opacity = red ? 0 : 0.95;
+  }
+
+  function addOneSignal({ distance, direction, label = 'Signal' }) {
+    if (distance < 2 || distance > routeLength - 2) return;
+
+    const point = pointAtDistance(distance);
+    const tangent = tangentAtDistance(distance);
+    const forwardSign = direction >= 0 ? 1 : -1;
+
+    const right = new THREE.Vector3(tangent.z, 0, -tangent.x)
+      .normalize()
+      .multiplyScalar(forwardSign);
+
+    const g = new THREE.Group();
+    g.name = `signal-${Math.round(distance)}-${direction}`;
+
+    const position = point.clone().addScaledVector(right, 3.9);
+    g.position.set(position.x, point.y, position.z);
+
+    const facing = tangent.clone().multiplyScalar(-forwardSign);
+    g.rotation.y = Math.atan2(facing.x, facing.z);
+
+    const post = new THREE.Mesh(signalPostGeometry, sharedMaterials.post);
+    post.position.set(0, SIGNAL_POST_H / 2, 0);
+    post.castShadow = true;
+
+    const foot = new THREE.Mesh(footGeometry, sharedMaterials.postFoot);
+    foot.position.set(0, 0.06, 0);
+
+    const housingY = SIGNAL_POST_H - 0.1;
+    const housing = new THREE.Mesh(signalHousingGeometry, signalHousingMaterial);
+    housing.position.set(0, housingY, 0.05);
+    housing.castShadow = true;
+
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0x330404, emissive: 0xff2a1a, emissiveIntensity: 2.4, roughness: 0.4
+    });
+    const greenMat = new THREE.MeshStandardMaterial({
+      color: 0x04260f, emissive: 0x22ff66, emissiveIntensity: 0.03, roughness: 0.4
+    });
+
+    const redLamp = new THREE.Mesh(signalLampGeometry, redMat);
+    redLamp.position.set(0, housingY + 0.32, 0.2);
+    const greenLamp = new THREE.Mesh(signalLampGeometry, greenMat);
+    greenLamp.position.set(0, housingY - 0.32, 0.2);
+
+    const makeGlow = (colour, y) => {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: signalGlowTexture,
+        color: colour,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      }));
+      sprite.scale.set(2.4, 2.4, 1);
+      sprite.position.set(0, y, 0.35);
+      return sprite;
+    };
+    const redGlow = makeGlow(0xff3322, housingY + 0.32);
+    const greenGlow = makeGlow(0x33ff77, housingY - 0.32);
+
+    g.add(post, foot, housing, redLamp, greenLamp, redGlow, greenGlow);
+    group.add(g);
+
+    const record = {
+      mesh: g,
+      t: tAtDistance(distance),
+      distance,
+      direction: forwardSign,
+      value: 0,
+      isSignal: true,
+      label,
+      state: 'red',
+      dwellT: 0,
+      plan: null,
+      prevAhead: undefined,
+      redMat, greenMat, redGlow, greenGlow
+    };
+    setSignalState(record, 'red');
+
+    signRecords.push(record);
+    signalRecords.push(record);
+    return record;
+  }
+
   // ---------------------------------------------------------------
   // Manual speed signs using HUD percentage (`dist`, e.g. 1.6 = 1.6%)
   // ---------------------------------------------------------------
@@ -347,17 +480,24 @@ export function createRouteSigns({
         ? [1, -1]
         : [entry.direction >= 0 ? 1 : -1];
 
+    const isStop = entry.speed <= 0;
+
     for (const dir of dirs) {
-      addOneSign({
-        distance,
-        direction: dir,
-        value: entry.speed,
-        isClear,
-        label: entry.label || (isClear ? 'Line speed' : `Speed ${entry.speed} km/h`)
-      });
+      if (isStop) {
+        // 0 km/h entries become red/green signals instead of speed boards
+        addOneSignal({ distance, direction: dir, label: entry.label || 'Signal' });
+      } else {
+        addOneSign({
+          distance,
+          direction: dir,
+          value: entry.speed,
+          isClear,
+          label: entry.label || (isClear ? 'Line speed' : `Speed ${entry.speed} km/h`)
+        });
+      }
     }
 
-    if (!isClear && nextDistance > distance) {
+    if (!isClear && !isStop && nextDistance > distance) {
       speedZones.push({
         start: distance,
         end: nextDistance,
@@ -477,8 +617,12 @@ export function createRouteSigns({
     let minRef = prevIsStop ? 0 : limit;
     let approaching = null;
 
+    // A stop whose signal has already cleared to green is no longer a restriction
+    const nextStopCleared = next && next.speed <= 0 &&
+      isSignalGreen(next.distance, dir);
+
     // Approaching the next sign: allow the driver to start changing speed early
-    if (next && distNext < o.approachMetres) {
+    if (next && !nextStopCleared && distNext < o.approachMetres) {
       const f = THREE.MathUtils.clamp(distNext / o.approachMetres, 0, 1);
       if (next.speed < limit) {
         // Lower limit ahead: allowed speed ramps down to it, and "too slow" relaxes
@@ -490,6 +634,11 @@ export function createRouteSigns({
         maxRef = limit + (next.speed - limit) * (1 - f);
         approaching = 'up';
       }
+    }
+
+    // Closing on a stop: never report "too slow" (you're allowed to stand and wait)
+    if (next && next.speed <= 0 && distNext < o.approachMetres + SIGNALS.stopWindowMetres) {
+      minRef = 0;
     }
 
     // Just passed a higher limit: give time to accelerate before "too slow"
@@ -520,6 +669,145 @@ export function createRouteSigns({
   }
 
   // ---------------------------------------------------------------
+  // Signals: red on approach, hold for a few seconds, then green.
+  // Also drives the passenger boarding display.
+  // ---------------------------------------------------------------
+
+  function isSignalGreen(distance, dir) {
+    for (const sg of signalRecords) {
+      if (sg.direction === dir && Math.abs(sg.distance - distance) < 1) {
+        return sg.state === 'green';
+      }
+    }
+    return false;
+  }
+
+  const ease = x => x * x * (3 - 2 * x);
+  const clamp01 = x => THREE.MathUtils.clamp(x, 0, 1);
+
+  function makePlan(sg) {
+    const start = onboard;
+    const terminus = !signalRecords.some(o =>
+      o !== sg && o.direction === sg.direction &&
+      (o.distance - sg.distance) * sg.direction > 0
+    );
+    const alight = terminus ? start : Math.round(start * (0.25 + Math.random() * 0.25));
+    const room = SIGNALS.passengerCapacity - (start - alight);
+    const board = terminus ? 0 : Math.max(0, Math.min(room, 8 + Math.floor(Math.random() * 22)));
+    return { start, alight, board, committed: false };
+  }
+
+  function planAt(plan, p) {
+    const a = ease(clamp01((p - 0.1) / 0.35));
+    const b = ease(clamp01((p - 0.3) / 0.5));
+    return {
+      count: Math.round(plan.start - plan.alight * a + plan.board * b),
+      alighted: Math.round(plan.alight * a),
+      boarded: Math.round(plan.board * b)
+    };
+  }
+
+  function resetSignal(sg) {
+    if (sg.plan && !sg.plan.committed) {
+      // Left before the doors finished: keep whatever had happened so far
+      const q = planAt(sg.plan, clamp01(sg.dwellT / SIGNALS.dwellSeconds));
+      onboard = q.count;
+    }
+    sg.plan = null;
+    sg.dwellT = 0;
+    if (sg.state !== 'red') setSignalState(sg, 'red');
+  }
+
+  function updateSignals(currentT, direction = 1, speedKmh = 0, dt = 0) {
+    const dir = direction >= 0 ? 1 : -1;
+    const d = clampDistance(currentT * routeLength);
+    sigClock += dt;
+
+    let nearest = null;
+    let nearestAhead = Infinity;
+
+    for (const sg of signalRecords) {
+      if (sg.direction !== dir) continue;
+      const ahead = (sg.distance - d) * dir;
+
+      // Crossing a red signal
+      if (sg.prevAhead !== undefined && sg.prevAhead >= 0 && ahead < 0 &&
+          sg.state === 'red' && speedKmh > 5) {
+        spadUntil = sigClock + 5;
+      }
+      sg.prevAhead = ahead;
+
+      if (ahead < -SIGNALS.resetMetres && (sg.state !== 'red' || sg.plan)) {
+        resetSignal(sg);
+      }
+      if (ahead >= 0 && ahead < nearestAhead) {
+        nearest = sg;
+        nearestAhead = ahead;
+      }
+    }
+
+    let phase = 'idle';
+    let alighted = 0;
+    let boarded = 0;
+    let shown = onboard;
+    let dwelling = false;
+
+    if (nearest && nearestAhead <= SIGNALS.stopWindowMetres) {
+      const stopped = speedKmh < SIGNALS.stopSpeedKmh;
+
+      if (nearest.state === 'red' && stopped) {
+        if (!nearest.plan) nearest.plan = makePlan(nearest);
+        nearest.dwellT += dt;
+        dwelling = true;
+
+        if (nearest.dwellT >= SIGNALS.dwellSeconds) {
+          const q = planAt(nearest.plan, 1);
+          onboard = q.count;
+          nearest.plan.committed = true;
+          lastStop = { alighted: q.alighted, boarded: q.boarded, until: sigClock + 12 };
+          setSignalState(nearest, 'green');
+        }
+      }
+
+      if (nearest.plan) {
+        const p = clamp01(nearest.dwellT / SIGNALS.dwellSeconds);
+        const q = planAt(nearest.plan, p);
+        shown = nearest.plan.committed ? onboard : q.count;
+        alighted = q.alighted;
+        boarded = q.boarded;
+        if (nearest.plan.committed) phase = 'ready';
+        else if (p < 0.1) phase = 'doors-open';
+        else if (p < 0.85) phase = 'exchange';
+        else phase = 'closing';
+      }
+    }
+
+    if (phase === 'idle' && lastStop && sigClock < lastStop.until) {
+      alighted = lastStop.alighted;
+      boarded = lastStop.boarded;
+    }
+
+    return {
+      signal: nearest ? {
+        distance: nearestAhead,
+        state: nearest.state,
+        dwelling,
+        holdRemaining: Math.max(0, SIGNALS.dwellSeconds - nearest.dwellT)
+      } : null,
+      spad: sigClock < spadUntil,
+      stopWindow: SIGNALS.stopWindowMetres,
+      hudRange: SIGNALS.hudRangeMetres,
+      passengers: {
+        onboard: shown,
+        capacity: SIGNALS.passengerCapacity,
+        phase,
+        alighted,
+        boarded
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------
   // Cleanup
   // ---------------------------------------------------------------
 
@@ -527,7 +815,7 @@ export function createRouteSigns({
     scene.remove(group);
 
     group.traverse(object => {
-      if (!object.isMesh) return;
+      if (!object.isMesh && !object.isSprite) return;
 
       if (Array.isArray(object.material)) {
         object.material.forEach(material => {
@@ -543,11 +831,17 @@ export function createRouteSigns({
     postGeometry.dispose();
     footGeometry.dispose();
     boardGeometry.dispose();
+    signalPostGeometry.dispose();
+    signalHousingGeometry.dispose();
+    signalLampGeometry.dispose();
+    signalHousingMaterial.dispose();
+    signalGlowTexture.dispose();
 
     sharedMaterials.post.dispose();
     sharedMaterials.postFoot.dispose();
 
     signRecords.length = 0;
+    signalRecords.length = 0;
     speedZones.length = 0;
   }
 
@@ -560,6 +854,7 @@ export function createRouteSigns({
     update,
     getSpeedLimitAt,
     getSpeedStatus,
+    updateSignals,
     dispose,
     routeLength
   };
