@@ -1458,6 +1458,9 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       addStation('PRIVILASCO', 10.0574, 46.3347, true);
       addStation('CADERA', 10.0566, 46.3518, true);
       addStation('CAVAGLIA', 10.046274, 46.3642466, false);
+
+      // Debug: station positions as route %, to match against the stop signals in signs.js
+      console.table(stationStops.map(st => ({ station: st.name, routePct: +(st.t * 100).toFixed(2) })));
       renderTransitLine();
       updateTransitProgress(0);
 
@@ -1900,6 +1903,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       const sg = s.signal;
 
       const showSignal = s.spad || (sg && sg.distance <= s.hudRange);
+      const stn = sg && sg.station ? `${sg.station} · ` : '';
       signalRowEl.classList.toggle('hidden', !showSignal);
 
       if (showSignal) {
@@ -1912,16 +1916,16 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           signalTextEl.textContent = 'Signal passed at danger!';
           signalTextEl.classList.add('spad');
         } else if (sg.state === 'green') {
-          signalTextEl.textContent = 'Signal clear — proceed';
+          signalTextEl.textContent = `${stn}Signal clear — proceed`;
           signalTextEl.classList.add('clear');
         } else if (sg.dwelling) {
-          signalTextEl.textContent = `Stopped — clears in ${Math.ceil(sg.holdRemaining)} s`;
+          signalTextEl.textContent = `${stn}Stopped — clears in ${Math.ceil(sg.holdRemaining)} s`;
           signalTextEl.classList.add('danger');
         } else if (sg.distance <= s.stopWindow) {
-          signalTextEl.textContent = `Signal at danger — stop (${Math.round(sg.distance)} m)`;
+          signalTextEl.textContent = `${stn}Stop (${Math.round(sg.distance)} m)`;
           signalTextEl.classList.add('danger');
         } else {
-          signalTextEl.textContent = `Signal at danger · ${Math.round(sg.distance)} m`;
+          signalTextEl.textContent = `${stn || 'Signal at danger · '}${Math.round(sg.distance)} m`;
           signalTextEl.classList.add('danger');
         }
       }
@@ -2184,4 +2188,3 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     };
       
     animate();
- 
