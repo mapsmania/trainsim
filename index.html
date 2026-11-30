@@ -1,4 +1,4 @@
- <!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -33,6 +33,34 @@
     <div class="cab-pillar left"></div>
     <div class="cab-pillar right"></div>
     <div id="wiper-blade"></div>
+  </div>
+
+  <!-- Speed limit & advisory -->
+  <div id="speed-advisory">
+    <div id="limit-roundel"><span id="limitReadout">--</span></div>
+    <div id="speed-warning" role="alert">
+      <span id="speedWarningText"></span>
+    </div>
+  </div>
+
+  <!-- Signal & passenger panel -->
+  <div id="station-panel">
+    <div id="signal-row" class="hidden">
+      <div id="signal-head">
+        <span class="sig-lamp red" id="sigRed"></span>
+        <span class="sig-lamp green" id="sigGreen"></span>
+      </div>
+      <div id="signalText">SIGNAL</div>
+    </div>
+    <div id="pax-row">
+      <div class="pax-top">
+        <span class="pax-title">👥 Passengers</span>
+        <span id="paxDelta"></span>
+      </div>
+      <div class="pax-count" id="paxCount">0</div>
+      <div class="pax-bar"><div id="paxBar"></div></div>
+      <div id="paxStatus">In service</div>
+    </div>
   </div>
 
   <!-- Cab GPS / Route Monitor -->
