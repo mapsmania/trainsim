@@ -1459,8 +1459,6 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       addStation('CADERA', 10.0566, 46.3518, true);
       addStation('CAVAGLIA', 10.046274, 46.3642466, false);
 
-      // Debug: station positions as route %, to match against the stop signals in signs.js
-      console.table(stationStops.map(st => ({ station: st.name, routePct: +(st.t * 100).toFixed(2) })));
       renderTransitLine();
       updateTransitProgress(0);
 
@@ -1942,6 +1940,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         'exchange': '🧳 Passengers boarding',
         'closing': '🚪 Doors closing',
         'ready': '✔ Doors closed — ready',
+        'holding': '⏱ Holding at signal',
         'idle': 'In service'
       };
       paxStatusEl.textContent = statusText[px.phase];
