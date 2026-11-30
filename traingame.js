@@ -8,7 +8,6 @@ import { createSwissBuildings } from './swiss-buildings.js';
 import { createHeightfield, sampleHeight, sampleOriginalHeight, fitTrackToTerrain } from './terrain-fit.js';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const GEOJSON_URL = 'alpy.geojson';
 const BUILDINGS_URL = 'alpbuildings.geojson';
@@ -813,198 +812,19 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const buildingGroup = new THREE.Group();
     scene.add(buildingGroup);
 
-    const buildingMaterials = [
-      new THREE.MeshStandardMaterial({ color: 0xe6d8c1, roughness: 0.96 }),
-      new THREE.MeshStandardMaterial({ color: 0xd9c39b, roughness: 0.96 }),
-      new THREE.MeshStandardMaterial({ color: 0xc8b28e, roughness: 0.96 }),
-      new THREE.MeshStandardMaterial({ color: 0xb8bba8, roughness: 0.96 }),
-      new THREE.MeshStandardMaterial({ color: 0x9e9b8d, roughness: 0.96 }),
-      new THREE.MeshStandardMaterial({ color: 0x654b38, roughness: 0.96 })
-    ];
+    let swissBuildings = null;
 
-    const roofMaterials = [
-      new THREE.MeshStandardMaterial({ color: 0x343a40, roughness: 0.9, side: THREE.DoubleSide }),
-      new THREE.MeshStandardMaterial({ color: 0x51483f, roughness: 0.94, side: THREE.DoubleSide }),
-      new THREE.MeshStandardMaterial({ color: 0x45413d, roughness: 0.92, side: THREE.DoubleSide }),
-      new THREE.MeshStandardMaterial({ color: 0x795044, roughness: 0.92, side: THREE.DoubleSide })
-    ];
-
-    function stableBuildingHash(value) {
-      const str = String(value);
-      let hash = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        hash ^= str.charCodeAt(i);
-        hash = Math.imul(hash, 16777619);
+    function getBuildingDetail(x, z) {
+      if (!trainCurve) return 1;
+      const pts = trainCurve.getSpacedPoints(120);
+      let minDistSq = Infinity;
+      for (const pt of pts) {
+        const d2 = (pt.x - x) ** 2 + (pt.z - z) ** 2;
+        if (d2 < minDistSq) minDistSq = d2;
       }
-      return hash >>> 0;
-    }
-
-    function chooseBuildingMaterials(properties, outer) {
-      const kind = String(properties.building || '').toLowerCase();
-      const material = String(properties['building:material'] || '').toLowerCase();
-      const roofMaterial = String(properties['roof:material'] || '').toLowerCase();
-      const seedValue = properties['@id'] || properties.id || `${outer[0][0].toFixed(6)},${outer[0][1].toFixed(6)}`;
-      const hash = stableBuildingHash(seedValue);
-
-      let wallIndex;
-      if (['barn', 'farm_auxiliary', 'stable', 'cowshed'].includes(kind) || material.includes('wood')) {
-        wallIndex = 5;
-      } else if (kind === 'church' || kind === 'chapel' || material.includes('stone')) {
-        wallIndex = 4;
-      } else if (kind === 'industrial' || kind === 'warehouse' || kind === 'commercial') {
-        wallIndex = 2;
-      } else {
-        wallIndex = hash % 4;
-      }
-
-      let roofIndex = hash % roofMaterials.length;
-      if (roofMaterial.includes('tile')) roofIndex = 3;
-      else if (roofMaterial.includes('wood')) roofIndex = 1;
-      else if (roofMaterial.includes('slate') || roofMaterial.includes('metal')) roofIndex = 0;
-      return { wallIndex, roofIndex };
-    }
-
-    function parseBuildingHeight(properties = {}) {
-      const parseMetres = value => {
-        if (value === undefined || value === null) return NaN;
-        const match = String(value).replace(',', '.').match(/[0-9]+(?:\.[0-9]+)?/);
-        return match ? Number(match[0]) : NaN;
-      };
-      const explicit = parseMetres(properties.height || properties['building:height']);
-      if (Number.isFinite(explicit) && explicit > 1) return THREE.MathUtils.clamp(explicit, 2.5, 35);
-      const levels = parseMetres(properties['building:levels']);
-      if (Number.isFinite(levels) && levels > 0) return THREE.MathUtils.clamp(levels * 3.1, 2.5, 35);
-      const kind = String(properties.building || '').toLowerCase();
-      if (['garage', 'shed', 'hut', 'cabin'].includes(kind)) return 3.5;
-      if (kind === 'church' || kind === 'chapel') return 12;
-      return 7.2;
-    }
-
-    function makeBuildingRoofGeometry(outer, baseY, wallHeight, properties = {}) {
-      const roofShape = String(properties['roof:shape'] || '').toLowerCase();
-      if (roofShape === 'flat' || roofShape === 'pyramidal' || outer.length < 4) return null;
-
-      const points = outer.slice(0, -1).map(c => {
-        const p = lonLatToLocal(c[0], c[1]);
-        return { x: p.x, z: p.z };
-      });
-      if (points.length < 4) return null;
-
-      let cx = 0, cz = 0;
-      for (const p of points) { cx += p.x; cz += p.z; }
-      cx /= points.length; cz /= points.length;
-      let xx = 0, zz = 0, xz = 0;
-      for (const p of points) {
-        const dx = p.x - cx, dz = p.z - cz;
-        xx += dx * dx; zz += dz * dz; xz += dx * dz;
-      }
-      const angle = 0.5 * Math.atan2(2 * xz, xx - zz);
-      const ux = Math.cos(angle), uz = Math.sin(angle);
-      const vx = -uz, vz = ux;
-      let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
-      for (const p of points) {
-        const dx = p.x - cx, dz = p.z - cz;
-        const u = dx * ux + dz * uz;
-        const v = dx * vx + dz * vz;
-        uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
-        vMin = Math.min(vMin, v); vMax = Math.max(vMax, v);
-      }
-      const length = uMax - uMin;
-      const width = vMax - vMin;
-      if (width < 2.8 || length < 3.2 || width > 65 || length > 100) return null;
-
-      const overhang = Math.min(0.65, Math.max(0.22, width * 0.035));
-      uMin -= overhang; uMax += overhang;
-      vMin -= overhang; vMax += overhang;
-      const vMid = (vMin + vMax) / 2;
-      const eaveY = baseY + wallHeight;
-      const pitchFactor = String(properties.building || '').toLowerCase() === 'industrial' ? 0.12 : 0.34;
-      const rise = THREE.MathUtils.clamp(width * pitchFactor, 1.0, 4.8);
-      const ridgeY = eaveY + rise;
-
-      const world = (u, v, y) => [cx + ux * u + vx * v, y, cz + uz * u + vz * v];
-      const positions = [];
-      const tri = (a, b, c) => positions.push(...a, ...b, ...c);
-      const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
-
-      const e1 = world(uMin, vMin, eaveY);
-      const e2 = world(uMax, vMin, eaveY);
-      const r1 = world(uMin, vMid, ridgeY);
-      const r2 = world(uMax, vMid, ridgeY);
-      const f1 = world(uMin, vMax, eaveY);
-      const f2 = world(uMax, vMax, eaveY);
-
-      quad(e1, e2, r2, r1);
-      quad(r1, r2, f2, f1);
-      tri(e1, r1, f1);
-      tri(e2, f2, r2);
-
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.computeVertexNormals();
-      return geometry;
-    }
-
-    function makeBuildingGeometry(rings, height, properties = {}) {
-      if (!rings || !rings.length || rings[0].length < 4) return null;
-      const toShapePoint = coord => {
-        const local = lonLatToLocal(coord[0], coord[1]);
-        return new THREE.Vector2(local.x, -local.z);
-      };
-      const outer = rings[0];
-      const shape = new THREE.Shape();
-      const first = toShapePoint(outer[0]);
-      shape.moveTo(first.x, first.y);
-      for (let i = 1; i < outer.length - 1; i++) {
-        const pt = toShapePoint(outer[i]);
-        shape.lineTo(pt.x, pt.y);
-      }
-      shape.closePath();
-
-      for (let r = 1; r < rings.length; r++) {
-        if (rings[r].length < 4) continue;
-        const hole = new THREE.Path();
-        const h0 = toShapePoint(rings[r][0]);
-        hole.moveTo(h0.x, h0.y);
-        for (let i = 1; i < rings[r].length - 1; i++) {
-          const pt = toShapePoint(rings[r][i]);
-          hole.lineTo(pt.x, pt.y);
-        }
-        hole.closePath();
-        shape.holes.push(hole);
-      }
-
-      // Sample the real terrain mesh around the footprint so buildings sit properly on slopes:
-      // floor at the average ground level, foundation reaching down to the lowest corner.
-      let gMin = Infinity, gSum = 0, gCount = 0;
-      const sampleGround = (x, z) => {
-        const g = getTerrainHeight(x, z);
-        gMin = Math.min(gMin, g);
-        gSum += g;
-        gCount++;
-      };
-      let cx = 0, cz = 0;
-      for (let i = 0; i < outer.length - 1; i++) {
-        const l = lonLatToLocal(outer[i][0], outer[i][1]);
-        sampleGround(l.x, l.z);
-        cx += l.x; cz += l.z;
-      }
-      sampleGround(cx / (outer.length - 1), cz / (outer.length - 1));
-
-      const baseHeight = gSum / gCount + 0.12;
-      const bottomY = gMin - 0.6;
-
-      const wallGeometry = new THREE.ExtrudeGeometry(shape, {
-        depth: baseHeight + height - bottomY,
-        bevelEnabled: false,
-        curveSegments: 1
-      });
-      wallGeometry.rotateX(-Math.PI / 2);
-      wallGeometry.translate(0, bottomY, 0);
-      wallGeometry.computeVertexNormals();
-
-      const roofGeometry = makeBuildingRoofGeometry(outer, baseHeight, height, properties);
-      return { wallGeometry, roofGeometry, baseHeight };
+      if (minDistSq < 180 * 180) return 2;
+      if (minDistSq < 650 * 650) return 1;
+      return 0;
     }
 
     async function loadBuildingsFromUrl() {
@@ -1012,66 +832,54 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       if (!response.ok) throw new Error(`HTTP ${response.status} fetching building footprints`);
       const geojson = await response.json();
       const features = geojson.type === 'FeatureCollection' ? geojson.features : [geojson];
+
+      swissBuildings?.dispose();
+      buildingGroup.clear();
+
+      swissBuildings = createSwissBuildings({
+        THREE,
+        getGround: getGroundHeight,
+        project: lonLatToLocal,
+        detailAt: getBuildingDetail
+      });
+
       let added = 0;
-      const wallsByMaterial = buildingMaterials.map(() => []);
-      const roofsByMaterial = roofMaterials.map(() => []);
       const MAX_BUILDINGS = 12000;
 
-      for (const feature of features) {
-        if (added >= MAX_BUILDINGS) break;
+      for (let fIdx = 0; fIdx < features.length && added < MAX_BUILDINGS; fIdx++) {
+        const feature = features[fIdx];
         if (!feature.geometry) continue;
         const props = feature.properties || {};
-        const height = parseBuildingHeight(props);
+
         const polygons = feature.geometry.type === 'Polygon'
           ? [feature.geometry.coordinates]
           : feature.geometry.type === 'MultiPolygon'
             ? feature.geometry.coordinates
             : [];
 
-        for (const rings of polygons) {
-          if (added >= MAX_BUILDINGS) break;
+        for (let pIdx = 0; pIdx < polygons.length && added < MAX_BUILDINGS; pIdx++) {
+          const rings = polygons[pIdx];
           const outer = rings && rings[0];
           if (!outer || outer.length < 4) continue;
-          const xs = outer.map(c => c[0]);
-          const ys = outer.map(c => c[1]);
-          const lon = xs.reduce((a, b) => a + b, 0) / xs.length;
-          const lat = ys.reduce((a, b) => a + b, 0) / ys.length;
+
+          let lonSum = 0, latSum = 0;
+          for (const [lon, lat] of outer) {
+            lonSum += lon;
+            latSum += lat;
+          }
+          const lon = lonSum / outer.length;
+          const lat = latSum / outer.length;
           if (lon < BOUNDS.west || lon > BOUNDS.east || lat < BOUNDS.south || lat > BOUNDS.north) continue;
 
-          const made = makeBuildingGeometry(rings, height, props);
-          if (!made) continue;
-          const palette = chooseBuildingMaterials(props, outer);
-          wallsByMaterial[palette.wallIndex].push(made.wallGeometry);
-          if (made.roofGeometry) {
-            roofsByMaterial[palette.roofIndex].push(made.roofGeometry);
+          const id = feature.id ?? props['@id'] ?? props.id ?? `${fIdx}-${pIdx}`;
+          if (swissBuildings.add(rings, props, id)) {
+            added++;
           }
-          added++;
         }
       }
 
-      for (let i = 0; i < wallsByMaterial.length; i++) {
-        if (!wallsByMaterial[i].length) continue;
-        const merged = mergeGeometries(wallsByMaterial[i], false);
-        for (const geometry of wallsByMaterial[i]) geometry.dispose();
-        if (merged) {
-          const wallMesh = new THREE.Mesh(merged, buildingMaterials[i]);
-          wallMesh.castShadow = true;
-          wallMesh.receiveShadow = true;
-          buildingGroup.add(wallMesh);
-        }
-      }
-      for (let i = 0; i < roofsByMaterial.length; i++) {
-        if (!roofsByMaterial[i].length) continue;
-        const merged = mergeGeometries(roofsByMaterial[i], false);
-        for (const geometry of roofsByMaterial[i]) geometry.dispose();
-        if (merged) {
-          const roofMesh = new THREE.Mesh(merged, roofMaterials[i]);
-          roofMesh.castShadow = true;
-          roofMesh.receiveShadow = true;
-          buildingGroup.add(roofMesh);
-        }
-      }
-
+      const triangles = swissBuildings.build(buildingGroup);
+      console.info(`Built ${added} Swiss buildings (${triangles} triangles).`);
       return added;
     }
 
