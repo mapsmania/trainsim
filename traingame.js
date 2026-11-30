@@ -176,7 +176,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.shadowMap.enabled = true;
     renderer.localClippingEnabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -192,7 +192,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     const SUN_OFFSET = new THREE.Vector3(1400, 1900, 950);
     const SHADOW_EXTENT = 180;
-    const SHADOW_MAP_SIZE = 2048;
+    const lowPowerOrSmallScreen =
+      window.innerWidth < 1024 ||
+      (typeof navigator !== 'undefined' && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+    const SHADOW_MAP_SIZE = lowPowerOrSmallScreen ? 1024 : 2048;
 
     const sun = new THREE.DirectionalLight(0xfffbeb, DAY_SUN_INTENSITY);
     const weather = new WeatherEffects(scene, camera, { sunLight: sun });
@@ -511,6 +514,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       }
 
       demData = demCtx.getImageData(0, 0, demWidth, demHeight).data;
+      demCanvas = null;
+      demCtx = null;
       demLonMin = tileXToLon(xMin, ZOOM);
       demLonMax = tileXToLon(xMax + 1, ZOOM);
       demLatMax = tileYToLat(yMin, ZOOM);
@@ -715,7 +720,12 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           c.g *= shade;
           c.b *= shade;
 
-          colAttr.setXYZ(idx, c.r, c.g, c.b);
+          colAttr.setXYZ(
+            idx,
+            Math.round(THREE.MathUtils.clamp(c.r, 0, 1) * 255),
+            Math.round(THREE.MathUtils.clamp(c.g, 0, 1) * 255),
+            Math.round(THREE.MathUtils.clamp(c.b, 0, 1) * 255)
+          );
           pos.setY(idx, elev);
         }
       }
@@ -747,7 +757,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
       const pos = geo.attributes.position;
       const heights = new Float32Array(pos.count);
-      const colors = new Float32Array(pos.count * 3);
+      const colors = new Uint8Array(pos.count * 3);
 
       for (let i = 0; i < pos.count; i++) {
         const vx = pos.getX(i) + centerX;
@@ -759,7 +769,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         heights[i] = elev;
       }
 
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
 
       terrainGeometry = geo;
       terrainField = createHeightfield({
