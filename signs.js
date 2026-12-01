@@ -677,11 +677,11 @@ export function createRouteSigns({
     if (next && !nextStopCleared && distNext < o.approachMetres) {
       const f = THREE.MathUtils.clamp(distNext / o.approachMetres, 0, 1);
       if (next.speed < limit) {
-        // Lower limit ahead: the allowed maximum ramps down to it. The minimum relaxes
-        // to the NEW limit twice as fast, so braking early for it is never "too slow".
+        // Lower limit ahead: the allowed maximum ramps down to it. The minimum drops
+        // straight to the NEW limit for the whole braking zone. "Brake for N" must
+        // never be followed by "too slow" once you are at N, however far from the sign.
         maxRef = next.speed + (limit - next.speed) * f;
-        const floorF = Math.max(0, 2 * f - 1);
-        minRef = Math.min(minRef, next.speed + (limit - next.speed) * floorF);
+        minRef = Math.min(minRef, next.speed);
         approaching = next.speed <= 0 ? 'stop' : 'down';
       } else if (next.speed > limit) {
         // Higher limit ahead: allowed to begin accelerating early
@@ -723,7 +723,10 @@ export function createRouteSigns({
       const target = Math.max(limit, Math.min(next.speed, Math.ceil(maxRef / 5) * 5));
       fastMessage = `Too fast — limit ${Math.round(target)}`;
     }
-    const slowMessage = `Too slow — limit ${Math.round(limit)}`;
+    // In a braking zone the floor is the upcoming limit, so that is what "too slow" refers to.
+    const slowMessage = approaching === 'down'
+      ? `Too slow — maintain ${Math.round(next.speed)}`
+      : `Too slow — limit ${Math.round(limit)}`;
 
     return {
       state,
