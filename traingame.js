@@ -2237,6 +2237,12 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       return ((value % 1) + 1) % 1;
     }
 
+    // The route is a line, not a loop: samples taken just behind the start (or just
+    // beyond the end) must stop at the end of the line, not wrap round to the other.
+    function clampProgress(value) {
+      return Math.min(1, Math.max(0, value));
+    }
+
     // --- Signals & passenger boarding HUD ---
     function updateSignalHud(dt) {
       if (!routeSigns) return;
@@ -2385,11 +2391,11 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         const gradePct = horizDist > 0.1 ? ((lookPt.y - pos.y) / horizDist) * 100 : 0;
 
         const tangentBefore = trainCurve
-          .getTangentAt(wrapProgress(progress - 0.004 * direction))
+          .getTangentAt(clampProgress(progress - 0.004 * direction))
           .multiplyScalar(direction)
           .normalize();
         const tangentAfter = trainCurve
-          .getTangentAt(wrapProgress(progress + 0.004 * direction))
+          .getTangentAt(clampProgress(progress + 0.004 * direction))
           .multiplyScalar(direction)
           .normalize();
 
@@ -2424,8 +2430,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         // (symmetric, so no pull into the bend, but it averages out kinks in the track). Pitch: taken from
         // the gradient averaged over a longer stretch and smoothed separately, so the
         // view does not nod over every hump in the track.
-        const chordBack = trainCurve.getPointAt(wrapProgress(progress - (CAMERA_HEADING_BASELINE / routeLength) * direction));
-        const chordFwd = trainCurve.getPointAt(wrapProgress(progress + (CAMERA_HEADING_BASELINE / routeLength) * direction));
+        const chordBack = trainCurve.getPointAt(clampProgress(progress - (CAMERA_HEADING_BASELINE / routeLength) * direction));
+        const chordFwd = trainCurve.getPointAt(clampProgress(progress + (CAMERA_HEADING_BASELINE / routeLength) * direction));
         camTarget.set(chordFwd.x - chordBack.x, 0, chordFwd.z - chordBack.z);
         if (camTarget.lengthSq() < 1e-8) camTarget.copy(camForward).setY(0);
         camTarget.normalize();
@@ -2435,8 +2441,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           camForward.lerp(camTarget, 1 - Math.exp(-CAMERA_HEADING_RATE * dt)).normalize();
         }
 
-        const slopeBack = trainCurve.getPointAt(wrapProgress(progress - (CAMERA_PITCH_BEHIND / routeLength) * direction));
-        const slopeFwd = trainCurve.getPointAt(wrapProgress(progress + (CAMERA_PITCH_AHEAD / routeLength) * direction));
+        const slopeBack = trainCurve.getPointAt(clampProgress(progress - (CAMERA_PITCH_BEHIND / routeLength) * direction));
+        const slopeFwd = trainCurve.getPointAt(clampProgress(progress + (CAMERA_PITCH_AHEAD / routeLength) * direction));
         const slopeRun = Math.hypot(slopeFwd.x - slopeBack.x, slopeFwd.z - slopeBack.z);
         const targetPitch = slopeRun > 1 ? Math.atan((slopeFwd.y - slopeBack.y) / slopeRun) : 0;
         camPitch = camForwardReady
