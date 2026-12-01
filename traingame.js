@@ -237,6 +237,30 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       sun.target.updateMatrixWorld();
     }
 
+    // --- Tunnel dimensions, interior lighting ---
+    const TUNNEL_DIMS = {
+      halfWidth: 2.8,
+      wallHeight: 3.0,
+      roofRise: 1.7,
+      floorY: -0.34,      // matches the underside of the ballast
+      archSegments: 14,
+      ringSpacing: 1.5,
+      lampSpacing: 10,    // metres between lamp pairs
+      lampX: 2.35         // lamp offset from the centreline, on the arch
+    };
+    TUNNEL_DIMS.lampY = TUNNEL_DIMS.wallHeight + TUNNEL_DIMS.roofRise *
+      Math.sqrt(1 - (TUNNEL_DIMS.lampX / TUNNEL_DIMS.halfWidth) ** 2) - 0.1;
+    const TUNNEL_INTERIOR_HEMI = 0.5;   // daylight fill is reduced while inside
+    const TUNNEL_LAMP_INTENSITY = 10;   // candela per light; raise/lower to taste
+    const TUNNEL_LAMP_COLOR = 0xffd9a0;
+    // A small fixed pool of real lights follows the train through the lamps.
+    // They always exist (intensity 0 outside) so no shaders recompile on entry.
+    const tunnelLamps = Array.from({ length: 3 }, () => {
+      const light = new THREE.PointLight(TUNNEL_LAMP_COLOR, 0, 26, 2);
+      scene.add(light);
+      return light;
+    });
+
     const tunnelClipPlane = new THREE.Plane();
     const tunnelClipPlanes = [tunnelClipPlane];
     let tunnelClippingEnabled = false;
@@ -276,7 +300,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         scene.fog.density = 0.000105;
       }
       sun.intensity = DAY_SUN_INTENSITY;
-      hemiLight.intensity = DAY_HEMI_INTENSITY;
+      hemiLight.intensity = THREE.MathUtils.lerp(DAY_HEMI_INTENSITY, TUNNEL_INTERIOR_HEMI, tunnelEnvBlend);
 
       const label = activeTunnel?.name || 'TUNNEL';
       if (activeTunnel) {
@@ -286,9 +310,21 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         tunnelBannerEl.classList.remove('active');
       }
 
-      // Only show the interior shell for the tunnel the train currently occupies.
-      for (const span of tunnelSpans) {
-        if (span.shell) span.shell.visible = span === activeTunnel;
+      // The bore stays visible at all times (hidden by the terrain except through
+      // the portals). The lamp pool follows the train while it is inside.
+      for (let i = 0; i < tunnelLamps.length; i++) {
+        const lamp = tunnelLamps[i];
+        if (activeTunnel?.lampCentres?.length) {
+          const s = THREE.MathUtils.clamp(currentT - activeTunnel.tStart, 0, activeTunnel.tEnd - activeTunnel.tStart)
+            * (activeTunnel.length / Math.max(1e-6, activeTunnel.tEnd - activeTunnel.tStart));
+          const last = activeTunnel.lampCentres.length - 1;
+          const idx = THREE.MathUtils.clamp(Math.floor(s / activeTunnel.lampSpacing) + i - 1, 0, last);
+          lamp.position.copy(activeTunnel.lampCentres[idx]);
+          lamp.userData.lampIndex = idx;
+        }
+        // avoid stacking two lights on one lamp at the tunnel ends
+        const duplicate = i > 0 && lamp.userData.lampIndex === tunnelLamps[i - 1].userData.lampIndex;
+        lamp.intensity = duplicate ? 0 : TUNNEL_LAMP_INTENSITY * tunnelEnvBlend;
       }
 
       if (activeTunnel && trainCurve) {
@@ -1266,130 +1302,348 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         return bestT;
       }
 
-      const portalStoneMat = new THREE.MeshStandardMaterial({ color: 0x4b525c, roughness: 0.92 });
+      // ------------------------------------------------------------------
+      // Tunnels: closed, lit bore with a solid floor, plus portal headwalls
+      // that are fitted to the terrain around each mouth.
+      // ------------------------------------------------------------------
+      // Cross-section, left floor edge -> up the left wall -> over the arch ->
+      // down the right wall. The ring closes along the floor (last -> first).
+      const tunnelProfile = (() => {
+        const { halfWidth: hw, wallHeight: wh, roofRise: rr, floorY, archSegments: n } = TUNNEL_DIMS;
+        const pts = [[-hw, floorY], [-hw, wh]];
+        for (let a = 1; a < n; a++) {
+          const angle = Math.PI - (a / n) * Math.PI;
+          pts.push([Math.cos(angle) * hw, wh + Math.sin(angle) * rr]);
+        }
+        pts.push([hw, wh], [hw, floorY]);
+        return pts;
+      })();
 
-      function createPortalMesh(tangent) {
-        const portal = new THREE.Group();
-        const yaw = Math.atan2(tangent.x, tangent.z);
-        portal.rotation.y = yaw;
+      const boreWallBase = new THREE.Color(0x8a94a0);
+      const boreFloorBase = new THREE.Color(0x5a5f66);
+      const boreLampWarm = new THREE.Color(1.0, 0.82, 0.55);
+      const boreInteriorMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide });
+      // Outer skin: only visible where the roof pokes out of the hillside, so it
+      // reads as a concrete tunnel hood instead of a dark hole in the ground.
+      const boreExteriorMat = new THREE.MeshStandardMaterial({ color: 0x6a6e74, roughness: 0.95, metalness: 0.0 });
+      const fixtureGeometry = new THREE.BoxGeometry(0.16, 0.1, 1.1);
+      const fixtureMaterial = new THREE.MeshBasicMaterial({ color: 0xfff3d6 });
+      let glowTexture = null;
 
-        const pillarW = 1.1;
-        const archH = 5.4;
-        const depth = 2.2;
-        const spanW = 5.6;
-
-        const leftPillar = new THREE.Mesh(
-          new THREE.BoxGeometry(pillarW, archH, depth),
-          portalStoneMat
-        );
-        leftPillar.position.set(-spanW / 2 + pillarW / 2, archH / 2 - 0.85, 0);
-        leftPillar.castShadow = true;
-        leftPillar.receiveShadow = true;
-
-        const rightPillar = new THREE.Mesh(
-          new THREE.BoxGeometry(pillarW, archH, depth),
-          portalStoneMat
-        );
-        rightPillar.position.set(spanW / 2 - pillarW / 2, archH / 2 - 0.85, 0);
-        rightPillar.castShadow = true;
-        rightPillar.receiveShadow = true;
-
-        const lintel = new THREE.Mesh(
-          new THREE.BoxGeometry(spanW + 0.6, 1.1, depth + 0.3),
-          portalStoneMat
-        );
-        lintel.position.set(0, archH - 0.35, 0);
-        lintel.castShadow = true;
-        lintel.receiveShadow = true;
-
-        // Leave the aperture open. The actual landscape beyond the tunnel is
-        // rendered through it; there is no black backing panel.
-        portal.add(leftPillar, rightPillar, lintel);
-        return portal;
+      function getGlowTexture() {
+        if (glowTexture) return glowTexture;
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d');
+        const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grad.addColorStop(0, 'rgba(255,240,205,1)');
+        grad.addColorStop(0.25, 'rgba(255,214,150,0.55)');
+        grad.addColorStop(1, 'rgba(255,200,120,0)');
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 64, 64);
+        glowTexture = new THREE.CanvasTexture(c);
+        glowTexture.colorSpace = THREE.SRGBColorSpace;
+        return glowTexture;
       }
 
-      function createTunnelInterior(tStart, tEnd, frameAt) {
-        const geometry = new THREE.BufferGeometry();
-        const positions = [];
-        const indices = [];
-        const length = Math.max(1, trainCurve.getLength() * (tEnd - tStart));
-        const steps = Math.max(8, Math.ceil(length / 2.5));
-        const halfWidth = 2.8;
-        const wallHeight = 3.0;
-        const roofRise = 1.7;
-        const profile = [
-          [-halfWidth, 0.12],
-          [-halfWidth, wallHeight]
-        ];
+      function createTunnelBore(tStart, tEnd) {
+        const { floorY, ringSpacing, lampSpacing: targetSpacing, lampX, lampY } = TUNNEL_DIMS;
+        const length = Math.max(1, routeLength * (tEnd - tStart));
+        const steps = Math.max(8, Math.ceil(length / ringSpacing));
+        const lampCount = Math.max(1, Math.floor(length / targetSpacing));
+        const lampSpacing = length / lampCount;
+        const ringSize = tunnelProfile.length;
 
-        // Rounded arched roof, running from the left wall to the right wall.
-        const archSegments = 14;
-        for (let i = 0; i <= archSegments; i++) {
-          const angle = Math.PI - (i / archSegments) * Math.PI;
-          profile.push([
-            Math.cos(angle) * halfWidth,
-            wallHeight + Math.sin(angle) * roofRise
-          ]);
-        }
-        profile.push([halfWidth, 0.12]);
+        // Light pooling baked into vertex colours: lamps sit on both sides of the
+        // arch, so the roof and walls brighten around each pair and fade between.
+        const lampGlow = (x, y, s) => {
+          const k0 = Math.floor(s / lampSpacing);
+          let g = 0;
+          for (let k = k0 - 1; k <= k0 + 1; k++) {
+            if (k < 0 || k >= lampCount) continue;
+            const ds = s - (k + 0.5) * lampSpacing;
+            for (const side of [-1, 1]) {
+              const dx = x - side * lampX;
+              const dy = y - lampY;
+              g += 1 / (1 + (dx * dx + dy * dy + ds * ds) / 9);
+            }
+          }
+          return g;
+        };
+
+        const positions = [];
+        const colors = [];
+        const indices = [];
+        const color = new THREE.Color();
 
         for (let step = 0; step <= steps; step++) {
-          const t = THREE.MathUtils.lerp(tStart, tEnd, step / steps);
-          const frame = frameAt(t);
-          for (const [side, height] of profile) {
+          const s = (length * step) / steps;
+          const frame = routeFrame(tStart + ((tEnd - tStart) * step) / steps);
+          for (const [side, height] of tunnelProfile) {
             const world = frame.point.clone()
               .addScaledVector(frame.lateral, side)
               .addScaledVector(frame.vertical, height);
             positions.push(world.x, world.y, world.z);
+
+            const glow = lampGlow(side, height, s);
+            color.copy(height <= floorY + 0.01 ? boreFloorBase : boreWallBase);
+            color.multiplyScalar(Math.min(1.5, 0.16 + glow));
+            color.lerp(boreLampWarm, Math.min(0.3, glow * 0.2));
+            colors.push(color.r, color.g, color.b);
           }
         }
 
-        const ringSize = profile.length;
         for (let step = 0; step < steps; step++) {
-          for (let j = 0; j < ringSize - 1; j++) {
+          for (let j = 0; j < ringSize; j++) {
+            const jn = (j + 1) % ringSize; // last segment is the floor
             const a = step * ringSize + j;
             const b = (step + 1) * ringSize + j;
-            const c = (step + 1) * ringSize + j + 1;
-            const d = step * ringSize + j + 1;
+            const c = (step + 1) * ringSize + jn;
+            const d = step * ringSize + jn;
             indices.push(a, b, d, b, c, d);
           }
         }
 
+        const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geometry.setIndex(indices);
         geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
 
-        const interiorMaterial = new THREE.MeshBasicMaterial({
-          color: 0x171d26,
-          side: THREE.DoubleSide,
-          roughness: 1.0
+        const group = new THREE.Group();
+
+        const interior = new THREE.Mesh(geometry, boreInteriorMat);
+        interior.castShadow = true; // roof and walls keep the sun off the track
+        group.add(interior);
+
+        const exterior = new THREE.Mesh(geometry, boreExteriorMat);
+        group.add(exterior);
+
+        // Lamp fixtures, glow halos and the centre points the real lights use.
+        const fixtures = new THREE.InstancedMesh(fixtureGeometry, fixtureMaterial, lampCount * 2);
+        const glowPositions = new Float32Array(lampCount * 2 * 3);
+        const lampCentres = [];
+        const basis = new THREE.Matrix4();
+        const quat = new THREE.Quaternion();
+        const unit = new THREE.Vector3(1, 1, 1);
+        const matrix = new THREE.Matrix4();
+
+        for (let k = 0; k < lampCount; k++) {
+          const frame = routeFrame(tStart + ((k + 0.5) * lampSpacing) / routeLength);
+          basis.makeBasis(frame.lateral, frame.vertical, frame.tangent);
+          quat.setFromRotationMatrix(basis);
+          lampCentres.push(frame.point.clone().addScaledVector(frame.vertical, lampY - 0.2));
+
+          [-1, 1].forEach((side, n) => {
+            const pos = frame.point.clone()
+              .addScaledVector(frame.lateral, side * lampX)
+              .addScaledVector(frame.vertical, lampY);
+            matrix.compose(pos, quat, unit);
+            fixtures.setMatrixAt(k * 2 + n, matrix);
+
+            // halo sits just inside the fixture so it is not buried in the roof
+            pos.addScaledVector(frame.lateral, -side * 0.12).addScaledVector(frame.vertical, -0.1);
+            glowPositions.set([pos.x, pos.y, pos.z], (k * 2 + n) * 3);
+          });
+        }
+        fixtures.instanceMatrix.needsUpdate = true;
+        fixtures.computeBoundingSphere();
+        group.add(fixtures);
+
+        const glowGeometry = new THREE.BufferGeometry();
+        glowGeometry.setAttribute('position', new THREE.BufferAttribute(glowPositions, 3));
+        const glow = new THREE.Points(glowGeometry, new THREE.PointsMaterial({
+          map: getGlowTexture(),
+          color: 0xffd9a0,
+          size: 2.2,
+          sizeAttenuation: true,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          fog: false
+        }));
+        group.add(glow);
+
+        return { group, length, lampSpacing, lampCentres };
+      }
+
+      const portalWallMat = new THREE.MeshStandardMaterial({
+        color: 0x666a70, roughness: 0.93, flatShading: true, side: THREE.DoubleSide
+      });
+      const portalTrimMat = new THREE.MeshStandardMaterial({
+        color: 0x8d8f92, roughness: 0.88, flatShading: true, side: THREE.DoubleSide
+      });
+
+      function pushQuad(pos, idx, a, b, c, d) {
+        const o = pos.length / 3;
+        for (const v of [a, b, c, d]) pos.push(v.x, v.y, v.z);
+        idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+      }
+
+      function meshFrom(pos, idx, material) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(idx);
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+        const mesh = new THREE.Mesh(geo, material);
+        mesh.receiveShadow = true;
+        return mesh;
+      }
+
+      // The portal is a headwall slab perpendicular to the track. Its top edge
+      // follows the ground sampled across the slab, so it is always flush with the
+      // hillside, and it is pushed several metres into the hill so nothing floats.
+      // The opening matches the bore profile exactly, and a stone surround is
+      // added around it.
+      function createPortalHeadwall(tPortal, inwardSign) {
+        const frame = routeFrame(tPortal);
+        const inward = frame.tangent.clone().multiplyScalar(inwardSign);
+        const { halfWidth: hw, wallHeight: wh, roofRise: rr, floorY } = TUNNEL_DIMS;
+        const baseY = frame.point.y;
+        const W = 15;            // half-width of the slab
+        const depth = 3.5;       // how far it runs into the hill
+        const coping = 0.7;      // how far the top stands above the ground
+        const trimW = 0.6;       // width of the arch surround
+        const trimOut = 0.22;    // how far the surround stands proud of the face
+        const colStep = 1.5;
+        const minTop = wh + rr + trimW + 0.9;
+
+        const local = (x, y, d) => frame.point.clone()
+          .addScaledVector(frame.lateral, x)
+          .addScaledVector(frame.vertical, y)
+          .addScaledVector(inward, d);
+        const groundY = (x, d) => {
+          const p = frame.point.clone()
+            .addScaledVector(frame.lateral, x)
+            .addScaledVector(inward, d);
+          return getTerrainHeight(p.x, p.z) - baseY;
+        };
+
+        const outerXs = [];
+        for (let x = hw + colStep; x < W; x += colStep) outerXs.push(x);
+        outerXs.push(W);
+        const archPts = tunnelProfile.slice(1, -1); // (-hw,wh) ... (hw,wh)
+        const xs = [
+          ...outerXs.slice().reverse().map((x) => -x),
+          ...archPts.map((p) => p[0]),
+          ...outerXs
+        ];
+        const holeTop = [
+          ...outerXs.map(() => null),
+          ...archPts.map((p) => p[1]),
+          ...outerXs.map(() => null)
+        ];
+
+        const cols = xs.map((x) => {
+          const front = groundY(x, 0);
+          const frontMax = Math.max(front, groundY(x, -1.0));
+          const outside = Math.min(groundY(x, -3), groundY(x, -6));
+          const back = groundY(x, depth);
+          return {
+            yb: Math.min(front, outside, floorY) - 1.5,
+            topF: Math.max(frontMax + coping, minTop),
+            topB: Math.max(back + coping, minTop)
+          };
         });
-        const shell = new THREE.Mesh(geometry, interiorMaterial);
-        shell.frustumCulled = false;
-        shell.visible = false;
-        return shell;
+
+        const wallPos = [];
+        const wallIdx = [];
+        const addFace = (dist, key) => {
+          for (let i = 0; i < xs.length - 1; i++) {
+            const x0 = xs[i];
+            const x1 = xs[i + 1];
+            if (holeTop[i] !== null && holeTop[i + 1] !== null) {
+              // above the opening
+              pushQuad(wallPos, wallIdx,
+                local(x0, holeTop[i], dist), local(x1, holeTop[i + 1], dist),
+                local(x1, cols[i + 1][key], dist), local(x0, cols[i][key], dist));
+              // below the floor
+              pushQuad(wallPos, wallIdx,
+                local(x0, cols[i].yb, dist), local(x1, cols[i + 1].yb, dist),
+                local(x1, floorY, dist), local(x0, floorY, dist));
+            } else {
+              pushQuad(wallPos, wallIdx,
+                local(x0, cols[i].yb, dist), local(x1, cols[i + 1].yb, dist),
+                local(x1, cols[i + 1][key], dist), local(x0, cols[i][key], dist));
+            }
+          }
+        };
+        addFace(0, 'topF');
+        addFace(depth, 'topB');
+
+        for (let i = 0; i < xs.length - 1; i++) {
+          pushQuad(wallPos, wallIdx,
+            local(xs[i], cols[i].topF, 0), local(xs[i + 1], cols[i + 1].topF, 0),
+            local(xs[i + 1], cols[i + 1].topB, depth), local(xs[i], cols[i].topB, depth));
+        }
+        for (const i of [0, xs.length - 1]) {
+          pushQuad(wallPos, wallIdx,
+            local(xs[i], cols[i].yb, 0), local(xs[i], cols[i].topF, 0),
+            local(xs[i], cols[i].topB, depth), local(xs[i], cols[i].yb, depth));
+        }
+
+        // Stone surround following the arch.
+        const outerOf = ([x, y]) => (y <= wh + 1e-6
+          ? [Math.sign(x) * (Math.abs(x) + trimW), y]
+          : [(x * (hw + trimW)) / hw, wh + ((y - wh) * (rr + trimW)) / rr]);
+        const trimPos = [];
+        const trimIdx = [];
+        for (let j = 0; j < tunnelProfile.length - 1; j++) {
+          const [ax, ay] = tunnelProfile[j];
+          const [bx, by] = tunnelProfile[j + 1];
+          const [oax, oay] = outerOf(tunnelProfile[j]);
+          const [obx, oby] = outerOf(tunnelProfile[j + 1]);
+          pushQuad(trimPos, trimIdx,
+            local(ax, ay, -trimOut), local(bx, by, -trimOut),
+            local(obx, oby, -trimOut), local(oax, oay, -trimOut));
+          pushQuad(trimPos, trimIdx,
+            local(ax, ay, -trimOut), local(bx, by, -trimOut),
+            local(bx, by, 0), local(ax, ay, 0));
+          pushQuad(trimPos, trimIdx,
+            local(oax, oay, -trimOut), local(obx, oby, -trimOut),
+            local(obx, oby, 0), local(oax, oay, 0));
+        }
+
+        const portal = new THREE.Group();
+        portal.add(meshFrom(wallPos, wallIdx, portalWallMat));
+        portal.add(meshFrom(trimPos, trimIdx, portalTrimMat));
+        return portal;
+      }
+
+      // If the hillside covers the mouth, slide the portal out along the track
+      // (up to ~24 m) to where the ground drops to track level, so the opening
+      // is never buried. The bore is extended to match.
+      function findPortalT(tEdge, outwardSign) {
+        const stepT = 1.5 / routeLength;
+        for (let k = 0; k <= 16; k++) {
+          const t = THREE.MathUtils.clamp(tEdge + outwardSign * k * stepT, 0, 1);
+          const f = routeFrame(t);
+          if (getTerrainHeight(f.point.x, f.point.z) <= f.point.y + 0.8) return t;
+          if (t <= 0 || t >= 1) break;
+        }
+        return tEdge;
       }
 
       for (const run of rawRuns) {
-        const startLocal = rawPoints[run.startIdx];
-        const endLocal = rawPoints[run.endIdx];
-        const tA = findClosestCurveT(startLocal);
-        const tB = findClosestCurveT(endLocal);
-        const tStart = Math.min(tA, tB);
-        const tEnd = Math.max(tA, tB);
+        const tA = findClosestCurveT(rawPoints[run.startIdx]);
+        const tB = findClosestCurveT(rawPoints[run.endIdx]);
+        const tRawStart = Math.min(tA, tB);
+        const tRawEnd = Math.max(tA, tB);
+        if ((tRawEnd - tRawStart) * routeLength < 3) continue; // a single flagged point is not a tunnel
+
+        const tStart = findPortalT(tRawStart, -1);
+        const tEnd = findPortalT(tRawEnd, 1);
 
         const entryFrame = routeFrame(tStart);
-        const entryPortal = createPortalMesh(entryFrame.tangent);
-        entryPortal.position.copy(entryFrame.point);
-        tunnelGroup.add(entryPortal);
-
         const exitFrame = routeFrame(tEnd);
-        const exitPortal = createPortalMesh(exitFrame.tangent);
-        exitPortal.position.copy(exitFrame.point);
-        tunnelGroup.add(exitPortal);
 
-        const shell = createTunnelInterior(tStart, tEnd, routeFrame);
-        tunnelGroup.add(shell);
+        tunnelGroup.add(createPortalHeadwall(tStart, 1));
+        tunnelGroup.add(createPortalHeadwall(tEnd, -1));
+
+        const bore = createTunnelBore(tStart, tEnd);
+        tunnelGroup.add(bore.group);
 
         tunnelSpans.push({
           name: run.name,
@@ -1399,7 +1653,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           startTangent: entryFrame.tangent.clone(),
           endPoint: exitFrame.point.clone(),
           endTangent: exitFrame.tangent.clone(),
-          shell
+          shell: bore.group,
+          length: bore.length,
+          lampSpacing: bore.lampSpacing,
+          lampCentres: bore.lampCentres
         });
       }
 
