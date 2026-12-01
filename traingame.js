@@ -1183,6 +1183,25 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       return dense;
     }
 
+    // Half-window (in dense points, ~8 m each) used to smooth the track's height
+    // profile. Larger = gentler gradients but bigger cuts and fills in the terrain.
+    const TRACK_PROFILE_SMOOTH_POINTS = 6;
+
+    function smoothTrackProfile(points, radius, passes) {
+      const n = points.length;
+      if (n < 3 || radius < 1) return;
+      for (let pass = 0; pass < passes; pass++) {
+        const src = points.map((p) => p.y);
+        for (let i = 1; i < n - 1; i++) {
+          // window shrinks symmetrically near the ends so they stay anchored
+          const r = Math.min(radius, i, n - 1 - i);
+          let sum = 0;
+          for (let k = -r; k <= r; k++) sum += src[i + k];
+          points[i].y = sum / (2 * r + 1);
+        }
+      }
+    }
+
     function buildTrackFromGeoJSON(geojson) {
       trackGroup.clear();
       tunnelGroup.clear();
@@ -1239,6 +1258,11 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         x: lastRaw.x, y: lastRaw.y, z: lastRaw.z,
         tunnel: Boolean(coords[coords.length - 1].isTunnel)
       });
+
+      // Real railways keep gentle, continuous gradients. The DEM is lumpy, so smooth
+      // the vertical profile first; the terrain is then cut and filled to this
+      // smoother line (rather than the track riding every bump in the ground).
+      smoothTrackProfile(dense, TRACK_PROFILE_SMOOTH_POINTS, 2);
 
       if (terrainField) {
         // Smooth the profile, level a formation into the terrain along the track
@@ -2045,6 +2069,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const camForward = new THREE.Vector3();
     const camTarget = new THREE.Vector3();
     let camForwardReady = false;
+    let camPitch = 0;
     let suspensionDistance = 0;
 
     const MAX_SPEED_KMH = 120;
@@ -2199,6 +2224,9 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const EYE_HEIGHT = 2.6;
     const lastLookAhead = 0.006;
     const CAMERA_HEADING_RATE = 8; // higher = view follows the track more tightly
+    const CAMERA_PITCH_RATE = 2.0;    // lower = the view nods less over humps
+    const CAMERA_PITCH_BEHIND = 20;   // metres behind the cab used to measure gradient
+    const CAMERA_PITCH_AHEAD = 45;    // metres ahead used to measure gradient
     let lastMinimapUpdate = 0;
 
     function wrapProgress(value) {
@@ -2382,21 +2410,34 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           pos.y + EYE_HEIGHT + suspension,
           pos.z
         );
-        // Face along the track's tangent at the cab, like a driver in a rigid cab,
-        // rather than at a point further round the curve (which cuts the corner
-        // and swings the view into the bend). A little smoothing stops the heading
-        // snapping where the track's curvature changes abruptly.
-        camTarget.copy(trainCurve.getTangentAt(progress)).multiplyScalar(direction).normalize();
+        // Heading: along the track's tangent at the cab, like a rigid cab (not a point
+        // round the curve, which swings the view into the bend). Pitch: taken from
+        // the gradient averaged over a longer stretch and smoothed separately, so the
+        // view does not nod over every hump in the track.
+        camTarget.copy(trainCurve.getTangentAt(progress)).multiplyScalar(direction);
+        camTarget.y = 0;
+        if (camTarget.lengthSq() < 1e-8) camTarget.copy(camForward).setY(0);
+        camTarget.normalize();
         if (!camForwardReady || camForward.dot(camTarget) < 0) {
           camForward.copy(camTarget);
-          camForwardReady = true;
         } else {
           camForward.lerp(camTarget, 1 - Math.exp(-CAMERA_HEADING_RATE * dt)).normalize();
         }
+
+        const slopeBack = trainCurve.getPointAt(wrapProgress(progress - (CAMERA_PITCH_BEHIND / routeLength) * direction));
+        const slopeFwd = trainCurve.getPointAt(wrapProgress(progress + (CAMERA_PITCH_AHEAD / routeLength) * direction));
+        const slopeRun = Math.hypot(slopeFwd.x - slopeBack.x, slopeFwd.z - slopeBack.z);
+        const targetPitch = slopeRun > 1 ? Math.atan((slopeFwd.y - slopeBack.y) / slopeRun) : 0;
+        camPitch = camForwardReady
+          ? THREE.MathUtils.damp(camPitch, targetPitch, CAMERA_PITCH_RATE, dt)
+          : targetPitch;
+        camForwardReady = true;
+
+        const cosPitch = Math.cos(camPitch);
         camera.lookAt(
-          camera.position.x + camForward.x,
-          camera.position.y + camForward.y,
-          camera.position.z + camForward.z
+          camera.position.x + camForward.x * cosPitch,
+          camera.position.y + Math.sin(camPitch),
+          camera.position.z + camForward.z * cosPitch
         );
         camera.rotateZ(cameraBank);
 
