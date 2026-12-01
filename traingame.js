@@ -37,6 +37,51 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const tunnelNameLabelEl = document.getElementById('tunnelNameLabel');
     const tunnelExitLightEl = document.getElementById('tunnel-exit-light');
     tunnelExitLightEl.style.display = 'none';
+
+    // --- Intro splash: shows loading progress, then waits for the player to start ---
+    const splashEl = document.getElementById('splash');
+    const splashBarEl = document.getElementById('splashBar');
+    const splashStatusEl = document.getElementById('splashStatus');
+    const splashStartBtn = document.getElementById('splashStart');
+    // While true the simulation is frozen (dt = 0) so nothing happens behind the splash.
+    let awaitingStart = true;
+
+    function setSplashProgress(pct, text) {
+      splashBarEl.style.width = `${pct}%`;
+      splashStatusEl.textContent = text;
+    }
+
+    // Heavy loading steps block the main thread; yield a frame so the splash repaints first.
+    const paintSplash = () => new Promise((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    });
+
+    function setSplashReady(ok) {
+      splashStartBtn.disabled = false;
+      if (ok) {
+        setSplashProgress(100, 'Ready');
+        splashStartBtn.textContent = 'Start driving';
+      } else {
+        splashBarEl.style.width = '100%';
+        splashStatusEl.textContent = 'Could not load the map data. Check your connection and reload.';
+        splashStatusEl.classList.add('error');
+        splashStartBtn.textContent = 'Reload';
+        splashStartBtn.dataset.mode = 'reload';
+      }
+      splashStartBtn.focus();
+    }
+
+    splashStartBtn.addEventListener('click', () => {
+      if (splashStartBtn.disabled || !awaitingStart) return;
+      if (splashStartBtn.dataset.mode === 'reload') {
+        location.reload();
+        return;
+      }
+      awaitingStart = false;
+      railAudio.init(); // the click is the user gesture browsers need for audio
+      splashEl.classList.add('closing');
+      setTimeout(() => splashEl.remove(), 700);
+    });
     const stationStops = [];
     let tunnelSpans = [];
 
@@ -2164,6 +2209,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     });
 
     window.addEventListener('keydown', (e) => {
+      if (awaitingStart) {
+        if (e.key === 'Enter' && !splashStartBtn.disabled) splashStartBtn.click();
+        return;
+      }
       if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
         targetSpeedKmh = THREE.MathUtils.clamp(targetSpeedKmh + 5, MIN_SPEED_KMH, MAX_SPEED_KMH);
         leverNormalized = 0.6;
@@ -2348,7 +2397,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     function animate(now = 0) {
       requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.05);
+      const frameDt = Math.min(clock.getDelta(), 0.05);
+      // dt = 0 while the splash is showing: the cab view is drawn, but the train,
+      // passengers, signals and weather all hold still until the player starts.
+      const dt = awaitingStart ? 0 : frameDt;
 
       let activeTunnel = null;
 
@@ -2550,9 +2602,20 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     // --- Boot ---
     try {
+      setSplashProgress(8, 'Loading terrain data…');
+      await paintSplash();
       await loadMapterhornDEM();
+
+      setSplashProgress(40, 'Raising the mountains…');
+      await paintSplash();
       buildTerrainMesh();
+
+      setSplashProgress(58, 'Laying track and planting trees…');
+      await paintSplash();
       await loadGeoJSONFromUrl();
+
+      setSplashProgress(85, 'Building the villages…');
+      await paintSplash();
       try {
         await loadBuildingsFromUrl();
       } catch (buildingError) {
@@ -2577,3 +2640,4 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     };
       
     animate();
+    setSplashReady(Boolean(trainCurve));
