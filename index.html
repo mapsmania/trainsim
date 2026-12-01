@@ -8,6 +8,29 @@
 
 </head>
 <body>
+  <!-- Intro / loading splash -->
+  <div id="splash" role="dialog" aria-modal="true" aria-labelledby="splashTitle">
+    <div class="splash-card">
+      <div class="splash-kicker"><span class="rhb-pill">RhB</span><span>Bernina Express</span></div>
+      <h1 id="splashTitle">Bernina Switchbacks</h1>
+      <div class="splash-sub">Swiss Cab Simulator · Poschiavo — Cavaglia</div>
+
+      <p class="splash-welcome">Welcome, driver.</p>
+      <p class="splash-text">Your job is simple. Drive this train, obeying the speed restrictions.</p>
+      <p class="splash-text">Oh &mdash; and don&rsquo;t forget to stop at the stations and pick up the passengers.</p>
+
+      <div class="splash-keys">
+        <span><kbd>W</kbd> / <kbd>&uarr;</kbd> Power</span>
+        <span><kbd>S</kbd> / <kbd>&darr;</kbd> Brake</span>
+        <span><kbd>Space</kbd> Pause</span>
+      </div>
+
+      <div class="splash-load"><div id="splashBar"></div></div>
+      <div id="splashStatus" aria-live="polite">Starting up…</div>
+      <button id="splashStart" type="button" disabled>Loading…</button>
+    </div>
+  </div>
+
   <div id="tunnel-exit-light"></div>
 
   <!-- Cab Windshield & Overhead Cowling -->
