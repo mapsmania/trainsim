@@ -59,6 +59,12 @@ export class RollingBoulderEvent {
     this._stepDelta = new THREE.Vector3();
     this._rollAxis = new THREE.Vector3();
     this._rollQuat = new THREE.Quaternion();
+
+    // Track-anchored spawn: where the boulder is meant to cross the line, and
+    // which way is "away from the track" on its side.
+    this.pull = options.pull ?? 2.2;          // m/s^2 nudge toward the track
+    this._target = null;
+    this._outward = new THREE.Vector3();
   }
 
   _buildBoulderGeometry() {
@@ -139,51 +145,97 @@ export class RollingBoulderEvent {
     this.active = true;
 
     const { camera } = context;
-    camera.getWorldDirection(this._forward);
-    this._forward.y = 0;
-    if (this._forward.lengthSq() < 1e-6) this._forward.set(0, 0, -1);
-    this._forward.normalize();
-    this._right.crossVectors(this._forward, this._up).normalize();
+    const route = context.route || null;
+    this._target = null;
 
-    // Start ahead and slightly to one side so it rolls into/across the cab's view
     const startForward = 145;
     const startLateral = this.side * 55;
-    const startX =
-      camera.position.x +
-      this._forward.x * startForward +
-      this._right.x * startLateral;
-    const startZ =
-      camera.position.z +
-      this._forward.z * startForward +
-      this._right.z * startLateral;
+    let spawnX;
+    let spawnZ;
+    let spawnY;
 
-    // Pick whichever adjacent sample (inward toward valley or slightly ahead) is higher as start
-    const sampleStep = 14;
-    const hCenter = this._sampleGround(startX, startZ);
-    const hOutward = this._sampleGround(
-      startX + this._right.x * this.side * sampleStep,
-      startZ + this._right.z * this.side * sampleStep
-    );
-    const hAhead = this._sampleGround(
-      startX + this._forward.x * sampleStep,
-      startZ + this._forward.z * sampleStep
-    );
+    if (route) {
+      // Anchor to the TRACK, not the camera's heading: the camera now faces along
+      // the tangent, so in a bend "ahead of the camera" is not "ahead on the track".
+      const target = route.pointAhead(startForward);
+      const tangent = route.tangentAhead(startForward);
+      tangent.y = 0;
+      if (tangent.lengthSq() < 1e-6) tangent.set(0, 0, -1);
+      tangent.normalize();
+      this._right.crossVectors(tangent, this._up).normalize();
+      this._outward.copy(this._right).multiplyScalar(this.side);
+      this._target = target.clone();
 
-    let spawnX = startX;
-    let spawnZ = startZ;
-    let spawnY = hCenter;
-    if (hOutward > spawnY + 2.5) {
-      spawnX = startX + this._right.x * this.side * sampleStep;
-      spawnZ = startZ + this._right.z * this.side * sampleStep;
-      spawnY = hOutward;
-    } else if (hAhead > spawnY + 2.5) {
-      spawnX = startX + this._forward.x * sampleStep;
-      spawnZ = startZ + this._forward.z * sampleStep;
-      spawnY = hAhead;
+      // Look for a spot on the hillside (on this side) that is clearly above the
+      // track, so it has somewhere to roll down from.
+      let bestOff = 55;
+      let bestScore = -Infinity;
+      for (let off = 35; off <= 75; off += 5) {
+        const h = this._sampleGround(
+          target.x + this._outward.x * off,
+          target.z + this._outward.z * off
+        );
+        const score = (h - target.y) - off * 0.08;
+        if (score > bestScore) {
+          bestScore = score;
+          bestOff = off;
+        }
+      }
+      spawnX = target.x + this._outward.x * bestOff;
+      spawnZ = target.z + this._outward.z * bestOff;
+      spawnY = this._sampleGround(spawnX, spawnZ);
+    } else {
+      // No route supplied (e.g. debug trigger): fall back to the camera's heading.
+      camera.getWorldDirection(this._forward);
+      this._forward.y = 0;
+      if (this._forward.lengthSq() < 1e-6) this._forward.set(0, 0, -1);
+      this._forward.normalize();
+      this._right.crossVectors(this._forward, this._up).normalize();
+
+      const startX =
+        camera.position.x +
+        this._forward.x * startForward +
+        this._right.x * startLateral;
+      const startZ =
+        camera.position.z +
+        this._forward.z * startForward +
+        this._right.z * startLateral;
+
+      const sampleStep = 14;
+      const hCenter = this._sampleGround(startX, startZ);
+      const hOutward = this._sampleGround(
+        startX + this._right.x * this.side * sampleStep,
+        startZ + this._right.z * this.side * sampleStep
+      );
+      const hAhead = this._sampleGround(
+        startX + this._forward.x * sampleStep,
+        startZ + this._forward.z * sampleStep
+      );
+
+      spawnX = startX;
+      spawnZ = startZ;
+      spawnY = hCenter;
+      if (hOutward > spawnY + 2.5) {
+        spawnX = startX + this._right.x * this.side * sampleStep;
+        spawnZ = startZ + this._right.z * this.side * sampleStep;
+        spawnY = hOutward;
+      } else if (hAhead > spawnY + 2.5) {
+        spawnX = startX + this._forward.x * sampleStep;
+        spawnZ = startZ + this._forward.z * sampleStep;
+        spawnY = hAhead;
+      }
     }
 
     this.pos.set(spawnX, spawnY + this.radius, spawnZ);
     this.vel.set(0, 0, 0);
+    if (this._target) {
+      this.vel.x = -this._outward.x * 3.0;
+      this.vel.z = -this._outward.z * 3.0;
+    }
+    console.info(
+      `[boulder] spawn ${route ? 'route' : 'camera'}-anchored, ` +
+      `${(spawnY - (this._target ? this._target.y : spawnY)).toFixed(1)} m above track`
+    );
 
     const boulderMat = new THREE.MeshStandardMaterial({
       color: 0x78716c,
@@ -235,6 +287,17 @@ export class RollingBoulderEvent {
     const slopeFactor = THREE.MathUtils.clamp(slopeMag, 0.04, 1.15);
     this.vel.x += gradX * this.gravity * slopeFactor * clampedDt;
     this.vel.z += gradZ * this.gravity * slopeFactor * clampedDt;
+
+    // Guarantee it crosses the track even if the local slope is flat or faces away.
+    if (this._target) {
+      const outwardDist =
+        (this.pos.x - this._target.x) * this._outward.x +
+        (this.pos.z - this._target.z) * this._outward.z;
+      if (outwardDist > 2) {
+        this.vel.x -= this._outward.x * this.pull * clampedDt;
+        this.vel.z -= this._outward.z * this.pull * clampedDt;
+      }
+    }
 
     const damping = Math.exp(-this.drag * clampedDt);
     this.vel.x *= damping;
