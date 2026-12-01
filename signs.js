@@ -696,7 +696,10 @@ export function createRouteSigns({
     }
 
     // Just passed a higher limit: give time to accelerate before "too slow"
+    // (Not when a lower limit or stop is already ahead: there the floor is that limit,
+    // and a ramp up toward the current limit would contradict "brake for N".)
     if (!prevIsStop && prevPrev && prevPrev.speed > 0 &&
+        approaching !== 'down' && approaching !== 'stop' &&
         prev.speed > prevPrev.speed && distPrev < o.accelGraceMetres) {
       const g = distPrev / o.accelGraceMetres;
       minRef = prevPrev.speed + (prev.speed - prevPrev.speed) * g;
