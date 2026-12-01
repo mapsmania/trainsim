@@ -2423,6 +2423,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       }
       if (status.state === 'ok' || advisoryTimer >= ADVISORY_DELAY_S) {
         advisoryState = status.state;
+      } else if (advisoryState !== status.state) {
+        // The condition has changed but the new one has not settled yet. Show nothing
+        // rather than the old warning's text, which no longer describes the situation.
+        advisoryState = 'ok';
       }
 
       speedReadoutEl.classList.toggle('over', advisoryState === 'fast');
