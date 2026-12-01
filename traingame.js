@@ -2429,14 +2429,11 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       speedReadoutEl.classList.toggle('under', advisoryState === 'slow');
       speedWarningEl.className = advisoryState === 'ok' ? '' : advisoryState;
 
+      // Text comes from the signs module so it always matches the band it judged against.
       if (advisoryState === 'fast') {
-        const target = Math.round(status.approaching === 'down' || status.approaching === 'stop'
-          ? status.maxKmh / 1.1 : status.limitKmh);
-        speedWarningTextEl.textContent = status.approaching === 'stop'
-          ? 'Too fast — stop at signal'
-          : `Too fast — limit ${target}`;
+        speedWarningTextEl.textContent = status.fastMessage ?? `Too fast — limit ${status.limitKmh}`;
       } else if (advisoryState === 'slow') {
-        speedWarningTextEl.textContent = `Too slow — limit ${status.limitKmh}`;
+        speedWarningTextEl.textContent = status.slowMessage ?? `Too slow — limit ${status.limitKmh}`;
       }
     }
 
