@@ -677,9 +677,11 @@ export function createRouteSigns({
     if (next && !nextStopCleared && distNext < o.approachMetres) {
       const f = THREE.MathUtils.clamp(distNext / o.approachMetres, 0, 1);
       if (next.speed < limit) {
-        // Lower limit ahead: allowed speed ramps down to it, and "too slow" relaxes
+        // Lower limit ahead: the allowed maximum ramps down to it. The minimum relaxes
+        // to the NEW limit twice as fast, so braking early for it is never "too slow".
         maxRef = next.speed + (limit - next.speed) * f;
-        minRef = Math.min(minRef, maxRef);
+        const floorF = Math.max(0, 2 * f - 1);
+        minRef = Math.min(minRef, next.speed + (limit - next.speed) * floorF);
         approaching = next.speed <= 0 ? 'stop' : 'down';
       } else if (next.speed > limit) {
         // Higher limit ahead: allowed to begin accelerating early
@@ -709,6 +711,20 @@ export function createRouteSigns({
     if (speedKmh > upper) state = 'fast';
     else if (speedKmh < lower) state = 'slow';
 
+    // Warning text. Both messages quote real sign values (never the moving braking
+    // curve) and agree with the roundel, so they cannot contradict each other.
+    const overCurrentLimit = speedKmh > Math.max(limit * (1 + o.tolerance), limit + o.minToleranceKmh);
+    let fastMessage = `Too fast — limit ${Math.round(limit)}`;
+    if (approaching === 'stop' && !overCurrentLimit) {
+      fastMessage = 'Too fast — stop at signal';
+    } else if (approaching === 'down' && !overCurrentLimit) {
+      fastMessage = `Too fast — brake for ${Math.round(next.speed)}`;
+    } else if (approaching === 'up') {
+      const target = Math.max(limit, Math.min(next.speed, Math.ceil(maxRef / 5) * 5));
+      fastMessage = `Too fast — limit ${Math.round(target)}`;
+    }
+    const slowMessage = `Too slow — limit ${Math.round(limit)}`;
+
     return {
       state,
       limitKmh: limit,
@@ -716,7 +732,9 @@ export function createRouteSigns({
       minKmh: Math.max(0, lower),
       nextLimitKmh: next ? next.speed : null,
       distanceToNextMetres: next ? distNext : null,
-      approaching
+      approaching,
+      fastMessage,
+      slowMessage
     };
   }
 
