@@ -26,9 +26,14 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const STATIONS = [
       { name: 'POSCHIAVO', lon: 10.0545, lat: 46.32465, isHalt: false },
       { name: 'PRIVILASCO', lon: 10.0574, lat: 46.3347, isHalt: true },
-      { name: 'CADERA', lon: 10.0566, lat: 46.3518, isHalt: true },
+      // offsetAlongM moves the stop further along the line (direction of increasing distance)
+      { name: 'CADERA', lon: 10.0566, lat: 46.3518, isHalt: true, offsetAlongM: 50 },
       { name: 'CAVAGLIA', lon: 10.046274, lat: 46.3642466, isHalt: false }
     ];
+
+    // Every platform is the same length, so signals can sit at a consistent point
+    // (the far end, as the train approaches) at every stop.
+    const PLATFORM_LENGTH = 42;
 
     const routeProgressFillEl = document.getElementById('route-progress-fill');
     const routeTrainDotEl = document.getElementById('route-train-dot');
@@ -1232,6 +1237,33 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     // profile. Larger = gentler gradients but bigger cuts and fills in the terrain.
     const TRACK_PROFILE_SMOOTH_POINTS = 6;
 
+    // Walk `metres` further along the track (increasing index) from the point nearest
+    // `target`, returning the ground-plane position reached.
+    function advanceAlongPolyline(points, target, metres) {
+      let nearest = 0;
+      let nearestD2 = Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const d2 = (points[i].x - target.x) ** 2 + (points[i].z - target.z) ** 2;
+        if (d2 < nearestD2) {
+          nearestD2 = d2;
+          nearest = i;
+        }
+      }
+      let remaining = metres;
+      for (let i = nearest; i < points.length - 1 && remaining > 0; i++) {
+        const a = points[i];
+        const b = points[i + 1];
+        const seg = Math.hypot(b.x - a.x, b.z - a.z);
+        if (seg >= remaining) {
+          const f = remaining / seg;
+          return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f };
+        }
+        remaining -= seg;
+      }
+      const last = points[points.length - 1];
+      return { x: last.x, z: last.z };
+    }
+
     function smoothTrackProfile(points, radius, passes) {
       const n = points.length;
       if (n < 3 || radius < 1) return;
@@ -1309,11 +1341,17 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       // smoother line (rather than the track riding every bump in the ground).
       smoothTrackProfile(dense, TRACK_PROFILE_SMOOTH_POINTS, 2);
 
+      // Where each station sits on the ground (after any along-the-line offset). Used
+      // both to level the terrain for it and to place its platform.
+      const stationTargets = STATIONS.map((s) => {
+        const p = lonLatToLocal(s.lon, s.lat);
+        return s.offsetAlongM ? advanceAlongPolyline(dense, p, s.offsetAlongM) : p;
+      });
+
       if (terrainField) {
         // Smooth the profile, level a formation into the terrain along the track
         // (wider at stations), then snap the track to the mesh that is drawn.
-        const stationXZ = STATIONS.map(s => lonLatToLocal(s.lon, s.lat));
-        const fit = fitTrackToTerrain(terrainField, dense, stationXZ);
+        const fit = fitTrackToTerrain(terrainField, dense, stationTargets);
         refreshTerrainMesh();
         console.info(`Terrain fitted to track (${fit.changedVertices} vertices adjusted).`);
       } else {
@@ -1729,11 +1767,10 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         });
       }
 
-      function addStation(name, lon, lat, isHalt = false) {
-        const target = lonLatToLocal(lon, lat);
+      function addStation(name, target, isHalt = false) {
         const bestT = findClosestCurveT(target);
 
-        stationStops.push({ name, t: bestT, isHalt, el: null });
+        stationStops.push({ name, t: bestT, isHalt, el: null, platformLength: PLATFORM_LENGTH });
 
         const { point, tangent, lateral } = routeFrame(bestT);
 
@@ -1749,7 +1786,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         station.position.copy(point);
         station.rotation.y = yaw;
 
-        const platformLen = isHalt ? 24 : 42;
+        const platformLen = PLATFORM_LENGTH;
         const platformMat = new THREE.MeshStandardMaterial({ color: 0xaaa9a2, roughness: 0.95 });
         const wallMat = new THREE.MeshStandardMaterial({ color: 0xd8d0bd, roughness: 0.9 });
         const roofMat = new THREE.MeshStandardMaterial({ color: 0x554b43, roughness: 0.85 });
@@ -1831,7 +1868,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
       stationGroup.clear();
       stationStops.length = 0;
-      for (const s of STATIONS) addStation(s.name, s.lon, s.lat, s.isHalt);
+      STATIONS.forEach((s, idx) => addStation(s.name, stationTargets[idx], s.isHalt));
 
       renderTransitLine();
       updateTransitProgress(0);
@@ -1933,7 +1970,15 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     THREE,
     scene,
     trainCurve,
-    getGroundHeight
+    getGroundHeight,
+    // Station centres (t along the curve) and the shared platform length in metres,
+    // so signals can be placed relative to the platforms.
+    stations: stationStops.map((s) => ({
+      name: s.name,
+      t: s.t,
+      isHalt: s.isHalt,
+      platformLength: s.platformLength
+    }))
   });
 
   routeSigns.update(progress, direction);
