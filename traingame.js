@@ -1843,6 +1843,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       progress = 0;
       suspensionDistance = 0;
       cameraBank = 0;
+      camForwardReady = false;
     }
 
     async function loadGeoJSONFromUrl() {
@@ -2041,6 +2042,9 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     let leverNormalized = 0; // +1 = Full Power, 0 = Hold/Coast, -1 = Full Brake
     let isDraggingLever = false;
     let cameraBank = 0;
+    const camForward = new THREE.Vector3();
+    const camTarget = new THREE.Vector3();
+    let camForwardReady = false;
     let suspensionDistance = 0;
 
     const MAX_SPEED_KMH = 120;
@@ -2194,6 +2198,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const clock = new THREE.Clock();
     const EYE_HEIGHT = 2.6;
     const lastLookAhead = 0.006;
+    const CAMERA_HEADING_RATE = 8; // higher = view follows the track more tightly
     let lastMinimapUpdate = 0;
 
     function wrapProgress(value) {
@@ -2377,10 +2382,21 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           pos.y + EYE_HEIGHT + suspension,
           pos.z
         );
+        // Face along the track's tangent at the cab, like a driver in a rigid cab,
+        // rather than at a point further round the curve (which cuts the corner
+        // and swings the view into the bend). A little smoothing stops the heading
+        // snapping where the track's curvature changes abruptly.
+        camTarget.copy(trainCurve.getTangentAt(progress)).multiplyScalar(direction).normalize();
+        if (!camForwardReady || camForward.dot(camTarget) < 0) {
+          camForward.copy(camTarget);
+          camForwardReady = true;
+        } else {
+          camForward.lerp(camTarget, 1 - Math.exp(-CAMERA_HEADING_RATE * dt)).normalize();
+        }
         camera.lookAt(
-          lookPt.x,
-          lookPt.y + EYE_HEIGHT * 0.9,
-          lookPt.z
+          camera.position.x + camForward.x,
+          camera.position.y + camForward.y,
+          camera.position.z + camForward.z
         );
         camera.rotateZ(cameraBank);
 
