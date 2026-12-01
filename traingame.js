@@ -2223,7 +2223,11 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const clock = new THREE.Clock();
     const EYE_HEIGHT = 2.6;
     const lastLookAhead = 0.006;
-    const CAMERA_HEADING_RATE = 8; // higher = view follows the track more tightly
+    const CAMERA_HEADING_RATE = 5;      // higher = view follows the track more tightly
+    const CAMERA_HEADING_BASELINE = 14; // metres either side of the cab; the cab's 'body length'
+    const CAMERA_BANK_PER_G = 0.07;     // radians of roll per g of lateral acceleration
+    const CAMERA_BANK_MAX = 0.04;       // roll limit in radians (~2.3 degrees)
+    const CAMERA_BANK_RATE = 2.0;       // lower = roll builds more gently
     const CAMERA_PITCH_RATE = 2.0;    // lower = the view nods less over humps
     const CAMERA_PITCH_BEHIND = 20;   // metres behind the cab used to measure gradient
     const CAMERA_PITCH_AHEAD = 45;    // metres ahead used to measure gradient
@@ -2394,12 +2398,18 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           tangentBefore.x * tangentAfter.z;
         const dot = THREE.MathUtils.clamp(tangentBefore.dot(tangentAfter), -1, 1);
         const headingChange = Math.atan2(crossY, dot);
+        // Roll follows lateral acceleration (v^2 * curvature), not just "in a bend",
+        // so it grows smoothly with speed and tightness instead of snapping to a
+        // fixed lean as soon as the track starts to curve.
+        const bankPathLength = 2 * 0.004 * routeLength;
+        const curvature = bankPathLength > 1 ? headingChange / bankPathLength : 0;
+        const lateralG = (curvature * speedMetresPerSecond * speedMetresPerSecond) / 9.81;
         const targetBank = THREE.MathUtils.clamp(
-          -headingChange * 5.5,
-          -0.14,
-          0.14
+          -lateralG * CAMERA_BANK_PER_G,
+          -CAMERA_BANK_MAX,
+          CAMERA_BANK_MAX
         );
-        cameraBank = THREE.MathUtils.damp(cameraBank, targetBank, 3.0, dt);
+        cameraBank = THREE.MathUtils.damp(cameraBank, targetBank, CAMERA_BANK_RATE, dt);
 
         const suspension =
           Math.sin(suspensionDistance * 0.75) * 0.035 +
@@ -2410,12 +2420,13 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
           pos.y + EYE_HEIGHT + suspension,
           pos.z
         );
-        // Heading: along the track's tangent at the cab, like a rigid cab (not a point
-        // round the curve, which swings the view into the bend). Pitch: taken from
+        // Heading: the chord between points either side of the cab, like a rigid cab body
+        // (symmetric, so no pull into the bend, but it averages out kinks in the track). Pitch: taken from
         // the gradient averaged over a longer stretch and smoothed separately, so the
         // view does not nod over every hump in the track.
-        camTarget.copy(trainCurve.getTangentAt(progress)).multiplyScalar(direction);
-        camTarget.y = 0;
+        const chordBack = trainCurve.getPointAt(wrapProgress(progress - (CAMERA_HEADING_BASELINE / routeLength) * direction));
+        const chordFwd = trainCurve.getPointAt(wrapProgress(progress + (CAMERA_HEADING_BASELINE / routeLength) * direction));
+        camTarget.set(chordFwd.x - chordBack.x, 0, chordFwd.z - chordBack.z);
         if (camTarget.lengthSq() < 1e-8) camTarget.copy(camForward).setY(0);
         camTarget.normalize();
         if (!camForwardReady || camForward.dot(camTarget) < 0) {
