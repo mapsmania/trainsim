@@ -2484,13 +2484,23 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
             activeEvent = null;
           }
           activeEvent = item.create();
+          const eventRouteLength = trainCurve ? trainCurve.getLength() : 0;
           activeEvent.start({
             scene,
             camera,
             getGroundHeight,
             progress,
             speedKmh: currentSpeedKmh,
-            direction
+            direction,
+            // Lets events anchor to the track itself instead of the camera heading.
+            route: eventRouteLength > 0 ? {
+              pointAhead: (metres) => trainCurve.getPointAt(
+                wrapProgress(progress + (metres / eventRouteLength) * direction)
+              ),
+              tangentAhead: (metres) => trainCurve.getTangentAt(
+                wrapProgress(progress + (metres / eventRouteLength) * direction)
+              ).multiplyScalar(direction).normalize()
+            } : null
           });
           break;
         }
