@@ -10,7 +10,8 @@
 //   routeSigns = createRouteSigns({
 //     THREE,
 //     scene,
-//     trainCurve
+//     trainCurve,
+//     stations   // [{ name, t, platformLength }] so stop signals sit at the platform ends
 //   });
 //
 // In the animation loop:
@@ -138,6 +139,7 @@ export function createRouteSigns({
   scene,
   trainCurve,
   getGroundHeight = null,
+  stations = [],
   manualSigns = MANUAL_SIGNS,
   options = {}
 }) {
@@ -248,6 +250,27 @@ export function createRouteSigns({
 
   function tAtDistance(distance) {
     return clampDistance(distance) / routeLength;
+  }
+
+  // Stations supplied by the simulator: centre (t along the curve) and platform length.
+  // A stop entry with a matching `station` name has its signal placed relative to the
+  // platform; anything else falls back to its HUD percentage (`dist`).
+  const stationsByName = new Map(
+    stations.map((s) => [String(s.name).toUpperCase(), s])
+  );
+  const SIGNAL_PLATFORM_MARGIN = options.signalPlatformMargin ?? 3; // metres beyond the platform end
+
+  // Where a stop's signal stands for one direction of travel: just past the FAR end of
+  // the platform as the train approaches (so the cab stops alongside the platform).
+  function stopSignalDistance(entry, dir) {
+    const st = entry.station
+      ? stationsByName.get(String(entry.station).toUpperCase())
+      : null;
+    if (!st || !Number.isFinite(st.t)) {
+      return clampDistance((entry.dist / 100) * routeLength);
+    }
+    const halfPlatform = (st.platformLength ?? 0) / 2;
+    return clampDistance(st.t * routeLength + dir * (halfPlatform + SIGNAL_PLATFORM_MARGIN));
   }
 
   function pointAtDistance(distance) {
@@ -502,7 +525,7 @@ export function createRouteSigns({
       if (isStop) {
         // 0 km/h entries become red/green signals instead of speed boards
         addOneSignal({
-          distance,
+          distance: stopSignalDistance(entry, dir),
           direction: dir,
           label: entry.label || 'Signal',
           stop: entry
@@ -593,13 +616,21 @@ export function createRouteSigns({
   // reach it, but the section after it is judged against the next sign's
   // limit and "too slow" is never reported there (you're allowed to stand).
 
-  const limitList = sortedManualSigns.map(e => ({
-    distance: clampDistance((e.dist / 100) * routeLength),
-    speed: e.speed
-  }));
+  // Stop signals stand at a different place for each direction of travel (far end of
+  // the platform as you approach), so each direction gets its own sorted list.
+  const buildLimitList = (dir) => sortedManualSigns
+    .map(e => ({
+      distance: e.speed <= 0
+        ? stopSignalDistance(e, dir)
+        : clampDistance((e.dist / 100) * routeLength),
+      speed: e.speed
+    }))
+    .sort((a, b) => a.distance - b.distance);
+  const limitLists = { 1: buildLimitList(1), [-1]: buildLimitList(-1) };
 
   function getSpeedStatus(currentT, direction = 1, speedKmh = 0) {
     const dir = direction >= 0 ? 1 : -1;
+    const limitList = limitLists[dir];
     const d = clampDistance(currentT * routeLength);
     const o = ADVISORY;
 
