@@ -314,40 +314,44 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     // --- Portal mouths: terrain is cut away where it passes through the tunnel ---
     // Terrain is a plain heightfield, so at a portal its surface ramps up through the
     // doorway and blocks the view into the tunnel. The terrain shader discards any
-    // fragment inside the tunnel's cross-section for the first stretch behind each
-    // portal, so you look INTO the mountain. The terrain beyond stays and hides the bore.
-    const TUNNEL_MOUTH_MAX = 24;       // portals supported (2 per tunnel)
-    const TUNNEL_MOUTH_DEPTH = 60;     // metres behind each portal that are cut
-    const tunnelMouthUniforms = {
-      uMouthCount: { value: 0 },
-      uMouthPoint: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
-      uMouthLateral: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
-      uMouthUp: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
-      uMouthInward: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) }
+    // fragment inside the tunnel's cross-section behind each portal, so you look INTO
+    // the mountain. The cut follows the real bore as a chain of short straight segments
+    // (so it bends with a curved tunnel), runs only as deep as the hill needs, and never
+    // past the middle of its own tunnel. Terrain beyond it stays and hides the bore.
+    const TUNNEL_CUT_MAX = 48;         // total segments across all portals
+    const TUNNEL_CUT_SEGMENT = 10;     // metres per straight segment
+    const TUNNEL_CUT_MAX_DEPTH = 50;   // never cut deeper than this behind a portal
+    const tunnelCutUniforms = {
+      uCutCount: { value: 0 },
+      uCutPoint: { value: Array.from({ length: TUNNEL_CUT_MAX }, () => new THREE.Vector3()) },
+      // xyz = segment direction, w = segment length
+      uCutDir: { value: Array.from({ length: TUNNEL_CUT_MAX }, () => new THREE.Vector4()) }
     };
 
-    function registerTunnelMouth(frame, inwardSign) {
-      const u = tunnelMouthUniforms;
-      const k = u.uMouthCount.value;
-      if (k >= TUNNEL_MOUTH_MAX) {
-        console.warn('Too many tunnel portals for the terrain cut-out; ignoring one');
+    function addTunnelCutSegment(from, to) {
+      const u = tunnelCutUniforms;
+      const k = u.uCutCount.value;
+      if (k >= TUNNEL_CUT_MAX) {
+        console.warn('Too many tunnel cut-out segments; a portal may show a sliver of terrain');
         return;
       }
-      u.uMouthPoint.value[k].copy(frame.point);
-      u.uMouthLateral.value[k].copy(frame.lateral);
-      u.uMouthUp.value[k].copy(frame.vertical);
-      u.uMouthInward.value[k].copy(frame.tangent).multiplyScalar(inwardSign);
-      u.uMouthCount.value = k + 1;
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dz = to.z - from.z;
+      const len = Math.hypot(dx, dy, dz);
+      if (len < 0.5) return;
+      u.uCutPoint.value[k].copy(from);
+      u.uCutDir.value[k].set(dx / len, dy / len, dz / len, len);
+      u.uCutCount.value = k + 1;
     }
 
     function patchTerrainForTunnelMouths(shader) {
-      Object.assign(shader.uniforms, tunnelMouthUniforms);
+      Object.assign(shader.uniforms, tunnelCutUniforms);
       // Cross-section slightly larger than the bore so no thin sliver of terrain is left
       const hw = (TUNNEL_DIMS.halfWidth + 0.25).toFixed(3);
       const rise = (TUNNEL_DIMS.roofRise + 0.35).toFixed(3);
       const wall = TUNNEL_DIMS.wallHeight.toFixed(3);
       const floor = TUNNEL_DIMS.floorY.toFixed(3);
-      const depth = TUNNEL_MOUTH_DEPTH.toFixed(1);
 
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vMouthWorld;')
@@ -357,19 +361,21 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>
 varying vec3 vMouthWorld;
-uniform int uMouthCount;
-uniform vec3 uMouthPoint[${TUNNEL_MOUTH_MAX}];
-uniform vec3 uMouthLateral[${TUNNEL_MOUTH_MAX}];
-uniform vec3 uMouthUp[${TUNNEL_MOUTH_MAX}];
-uniform vec3 uMouthInward[${TUNNEL_MOUTH_MAX}];`)
+uniform int uCutCount;
+uniform vec3 uCutPoint[${TUNNEL_CUT_MAX}];
+uniform vec4 uCutDir[${TUNNEL_CUT_MAX}];`)
         .replace('void main() {', `void main() {
-  for (int i = 0; i < ${TUNNEL_MOUTH_MAX}; i++) {
-    if (i >= uMouthCount) break;
-    vec3 rel = vMouthWorld - uMouthPoint[i];
-    float along = dot(rel, uMouthInward[i]);
-    if (along < -0.02 || along > ${depth}) continue;
-    float side = abs(dot(rel, uMouthLateral[i]));
-    float up = dot(rel, uMouthUp[i]);
+  for (int i = 0; i < ${TUNNEL_CUT_MAX}; i++) {
+    if (i >= uCutCount) break;
+    vec3 rel = vMouthWorld - uCutPoint[i];
+    if (dot(rel, rel) > 400.0) continue;
+    vec3 dir = uCutDir[i].xyz;
+    float along = dot(rel, dir);
+    if (along < -0.02 || along > uCutDir[i].w + 0.3) continue;
+    vec3 lat = normalize(cross(vec3(0.0, 1.0, 0.0), dir));
+    vec3 vert = cross(dir, lat);
+    float side = abs(dot(rel, lat));
+    float up = dot(rel, vert);
     if (side >= ${hw} || up <= ${floor}) continue;
     if (up <= ${wall} || (up - ${wall}) < ${rise} * sqrt(max(0.0, 1.0 - (side * side) / (${hw} * ${hw})))) discard;
   }`);
@@ -1347,7 +1353,7 @@ uniform vec3 uMouthInward[${TUNNEL_MOUTH_MAX}];`)
     function buildTrackFromGeoJSON(geojson) {
       trackGroup.clear();
       tunnelGroup.clear();
-      tunnelMouthUniforms.uMouthCount.value = 0;
+      tunnelCutUniforms.uCutCount.value = 0;
       tunnelSpans = [];
 
       const features = geojson.type === 'FeatureCollection' ? geojson.features : [geojson];
@@ -1799,6 +1805,33 @@ uniform vec3 uMouthInward[${TUNNEL_MOUTH_MAX}];`)
         return tEdge;
       }
 
+      // Build the terrain cut for one portal: segments following the bore inward from
+      // the portal, stopping once the hill fully covers the bore or at the tunnel's
+      // midpoint, whichever comes first.
+      function registerPortalCut(tPortal, inwardSign, tunnelLength) {
+        const { halfWidth: hw, wallHeight: wh, roofRise: rr } = TUNNEL_DIMS;
+        const roofTop = wh + rr;
+        const maxDepth = Math.min(TUNNEL_CUT_MAX_DEPTH, tunnelLength / 2 + 4);
+        const steps = Math.max(2, Math.ceil(maxDepth / TUNNEL_CUT_SEGMENT));
+        const stepT = (inwardSign * TUNNEL_CUT_SEGMENT) / routeLength;
+
+        const hillCoversBore = (frame) => [-0.9 * hw, 0, 0.9 * hw].every((x) => {
+          const px = frame.point.x + frame.lateral.x * x;
+          const pz = frame.point.z + frame.lateral.z * x;
+          return getTerrainHeight(px, pz) - frame.point.y > roofTop + 1.5;
+        });
+
+        const frames = [routeFrame(tPortal)];
+        for (let k = 1; k <= steps; k++) {
+          const frame = routeFrame(THREE.MathUtils.clamp(tPortal + k * stepT, 0, 1));
+          frames.push(frame);
+          if (k >= 2 && hillCoversBore(frame)) break;
+        }
+        for (let k = 0; k < frames.length - 1; k++) {
+          addTunnelCutSegment(frames[k].point, frames[k + 1].point);
+        }
+      }
+
       for (const run of rawRuns) {
         const tA = findClosestCurveT(rawPoints[run.startIdx]);
         const tB = findClosestCurveT(rawPoints[run.endIdx]);
@@ -1814,11 +1847,12 @@ uniform vec3 uMouthInward[${TUNNEL_MOUTH_MAX}];`)
 
         tunnelGroup.add(createPortalHeadwall(tStart, 1));
         tunnelGroup.add(createPortalHeadwall(tEnd, -1));
-        registerTunnelMouth(entryFrame, 1);
-        registerTunnelMouth(exitFrame, -1);
 
         const bore = createTunnelBore(tStart, tEnd);
         tunnelGroup.add(bore.group);
+
+        registerPortalCut(tStart, 1, bore.length);
+        registerPortalCut(tEnd, -1, bore.length);
 
         tunnelSpans.push({
           name: run.name,
