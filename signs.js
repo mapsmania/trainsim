@@ -11,7 +11,8 @@
 //     THREE,
 //     scene,
 //     trainCurve,
-//     stations   // [{ name, t, platformLength }] so stop signals sit at the platform ends
+//     stations,           // [{ name, t, platformLength }] so stop signals sit at the platform ends
+//     manualSigns         // optional: e.g. generateSpeedSigns(...).signs from speed-plan.js
 //   });
 //
 // In the animation loop:
@@ -19,6 +20,10 @@
 //
 // All distances are metres and all speed limits are km/h.
 
+// FALLBACK ONLY. The simulator normally generates its signs from the route itself (see
+// speed-plan.js) and passes them in as `manualSigns`; this hand-typed array is used only if
+// that is not supplied. Entries may also carry `direction: 1 | -1` (omit for both directions).
+//
 // Add speed signs here using the HUD percentage (`dist`, e.g. 1.6 = 1.6%).
 // Entries with speed 0 become signals. Add a `station` name to label the stop on the HUD,
 // Optional per-stop fields: station (name), dwell (seconds), alight [minFraction, maxFraction],
@@ -172,7 +177,7 @@ export function createRouteSigns({
 
   const ADVISORY = {
     tolerance: 0.10,        // +/-10% before a warning shows
-    minToleranceKmh: 3,     // ...but never tighter than 3 km/h (matters for 20/40 zones)
+    minToleranceKmh: 3,     // ...but never tighter than 3 km/h (matters for the 40 km/h zones)
     approachMetres: 350,    // start braking / accelerating this far before the next sign
     accelGraceMetres: 250,  // after passing a HIGHER limit, "too slow" ramps in over this distance
     ...(options.advisory || {})
@@ -506,9 +511,12 @@ export function createRouteSigns({
     .filter(s => Number.isFinite(s.dist) && Number.isFinite(s.speed))
     .sort((a, b) => a.dist - b.dist);
 
+  const forwardEntries = sortedManualSigns.filter(
+    (e) => e.direction === undefined || e.direction === 'both' || e.direction >= 0
+  );
   sortedManualSigns.forEach((entry, index) => {
     const distance = clampDistance((entry.dist / 100) * routeLength);
-    const nextEntry = sortedManualSigns[index + 1];
+    const nextEntry = forwardEntries[forwardEntries.indexOf(entry) + 1];
     const nextDistance = nextEntry
       ? clampDistance((nextEntry.dist / 100) * routeLength)
       : routeLength;
@@ -541,7 +549,8 @@ export function createRouteSigns({
       }
     }
 
-    if (!isClear && !isStop && nextDistance > distance) {
+    // speedZones describe the forward direction only
+    if (!isClear && !isStop && nextDistance > distance && forwardEntries.includes(entry)) {
       speedZones.push({
         start: distance,
         end: nextDistance,
@@ -618,7 +627,12 @@ export function createRouteSigns({
 
   // Stop signals stand at a different place for each direction of travel (far end of
   // the platform as you approach), so each direction gets its own sorted list.
+  // A sign may be for one direction only (`direction: 1` or `-1`); the rest are for both.
+  const appliesTo = (entry, dir) =>
+    entry.direction === undefined || entry.direction === 'both' ||
+    (entry.direction >= 0 ? 1 : -1) === dir;
   const buildLimitList = (dir) => sortedManualSigns
+    .filter(e => appliesTo(e, dir))
     .map(e => ({
       distance: e.speed <= 0
         ? stopSignalDistance(e, dir)
