@@ -39,16 +39,16 @@ const DEFAULTS = {
   minKmh: 40,
   maxKmh: 120,
   stepKmh: 20,              // limits move in steps of this size
-  stepMetres: 140,          // distance over which the limit changes by one step (also the HUD's braking approach)
-  startZoneMetres: 140,     // 40 km/h for the first stretch of the line (a standing start)
-  stationZoneMetres: 80,    // 40 km/h this far either side of a station
-  tunnelPadMetres: 40,      // 40 km/h this far before and after a tunnel
-  postStopSignMetres: 120,  // a "40" board beyond each stop (from the station centre): far enough that a train pulling
+  stepMetres: 80,           // distance over which the limit changes by one step (also the HUD's braking approach)
+  startZoneMetres: 80,      // 40 km/h for the first stretch of the line (a standing start)
+  stationZoneMetres: 40,    // 40 km/h this far either side of a station
+  tunnelPadMetres: 25,      // 40 km/h this far before and after a tunnel
+  postStopSignMetres: 80,   // a "40" board beyond each stop (from the station centre): far enough that a train pulling
                             // away from standstill has reached ~40 km/h by the time "too slow" starts to apply
-  minSegmentMetres: 140,    // no stretch shorter than the braking approach (= stepMetres), so the HUD's ramps never overlap
+  minSegmentMetres: 80,     // no stretch shorter than the braking approach (= stepMetres), so the HUD's ramps never overlap
   curveWindowMetres: 30,    // curvature is measured over +/- this distance
   // [radius in metres below which the limit applies, limit km/h]; anything gentler is unrestricted
-  curveLimits: [[55, 40], [95, 60], [160, 80], [260, 100]],
+  curveLimits: [[38, 40], [65, 60], [110, 80], [180, 100]],
   firstSignDist: 0.1,       // % along the route for the opening sign (forward)
   lastSignDist: 99.9        // % along the route for the opening sign (reverse)
 };
