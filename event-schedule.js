@@ -2,7 +2,7 @@
 //
 // Stations and tunnels are FIXED events. This fills the gaps between them with
 // random events (ufo, boulder, birds, cloud) and short weather spells (rain, snow)
-// so that no stretch of the journey longer than `gapMax` (5%) goes without
+// so that no stretch of the journey longer than `gapMax` (2.5%) goes without
 // something happening.
 //
 // Positions are `t` values: fractions (0..1) of the route.
@@ -14,14 +14,16 @@
 //   });
 //   schedule.discrete  -> [{ id, type, at, side }]
 //   schedule.weather   -> [{ id, type, from, to, intensity }]   (rain / snow spells)
+//   fixedEvents: [{ id, type, at, side, config }]   hand-placed events (kept exactly as given;
+//                                                   random ones are scheduled around them)
 //   schedule.maxGap    -> largest event-free stretch left (fraction of the route)
 //   schedule.unfilledGaps -> gaps that could not be filled (usually none)
 
 const DEFAULTS = {
-  gapMax: 0.05,              // longest event-free stretch allowed
+  gapMax: 0.025,             // longest event-free stretch allowed
   edgeMargin: 0.01,          // no random events this close to the very start / end
-  minSeparation: 0.015,      // keeps one event from overlapping the next
-  weatherLength: [0.025, 0.045], // a rain/snow spell lasts this fraction of the route
+  minSeparation: 0.01,       // keeps one event from overlapping the next (must be < gapMax / 2)
+  weatherLength: [0.012, 0.025], // a rain/snow spell lasts this fraction of the route
   weatherMinGap: 0.05,       // clear weather between two spells
   weatherMaxCoverage: 0.3,   // at most this much of the route is wet/snowy
   // Metres to keep clear of stations and tunnels (the boulder spawns ~145 m ahead
@@ -123,6 +125,7 @@ export function generateEventSchedule(input) {
     routeLength,
     stations = [],
     tunnels = [],
+    fixedEvents = [],
     rng = Math.random
   } = input;
   const cfg = {
@@ -137,6 +140,7 @@ export function generateEventSchedule(input) {
   const anchors = [];
   for (const s of stations) anchors.push([s.t, s.t]);
   for (const tn of tunnels) anchors.push([Math.min(tn.tStart, tn.tEnd), Math.max(tn.tStart, tn.tEnd)]);
+  for (const ev of fixedEvents) anchors.push([ev.at, ev.at]);
 
   // Where each kind of event may go: everything except the keep-out zones around
   // stations and tunnels (cached per keep-out profile).
@@ -240,7 +244,7 @@ export function generateEventSchedule(input) {
     weights.snow *= 0.3 + 1.7 * centre;
     weights.rain *= 1.5 - centre;
     // Avoid the same event type twice in a row
-    const neighbours = placed
+    const neighbours = [...fixedEvents, ...placed]
       .filter((e) => Math.abs(e.at - centre) < 0.12)
       .sort((x, y) => Math.abs(x.at - centre) - Math.abs(y.at - centre))
       .slice(0, 2);
@@ -280,7 +284,7 @@ export function generateEventSchedule(input) {
 
   // ---------- output ----------
   placed.sort((x, y) => x.from - y.from);
-  const discrete = [];
+  const discrete = fixedEvents.map((e) => ({ ...e, side: e.side ?? (rng() < 0.5 ? -1 : 1), fixed: true }));
   const weather = [];
   const counters = {};
   for (const e of placed) {
@@ -293,6 +297,8 @@ export function generateEventSchedule(input) {
       discrete.push({ id, type: e.type, at: e.at, side: rng() < 0.5 ? -1 : 1 });
     }
   }
+
+  discrete.sort((x, y) => x.at - y.at);
 
   const remaining = findGaps();
   const unfilledGaps = remaining.filter((g) => g[1] - g[0] > gapMax + EPS);
