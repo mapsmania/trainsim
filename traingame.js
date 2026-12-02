@@ -5,6 +5,7 @@ import { BirdStrikeEvent } from './bird-strike.js';
 import { LowCloudBankEvent } from './low-cloud-bank.js';
 import { generateEventSchedule } from './event-schedule.js';
 import { createRouteSigns } from './signs.js';
+import { generateSpeedSigns } from './speed-plan.js';
 import { createSwissBuildings } from './swiss-buildings.js';
 import { createHeightfield, sampleHeight, sampleOriginalHeight, fitTrackToTerrain } from './terrain-fit.js';
 import * as THREE from 'three';
@@ -2106,19 +2107,47 @@ uniform vec4 uCutDir[${TUNNEL_CUT_MAX}];`)
 
   routeSigns?.dispose();
 
+  // Station centres (t along the curve) and the shared platform length in metres,
+  // so signals can be placed relative to the platforms.
+  const signStations = stationStops.map((s) => ({
+    name: s.name,
+    t: s.t,
+    isHalt: s.isHalt,
+    platformLength: s.platformLength
+  }));
+
+  // Speed limits are generated from the track itself: 40 km/h through stations and tunnels,
+  // lower limits for tight curves, and gradually higher limits further from those slow points.
+  let speedPlan = null;
+  try {
+    const planLength = trainCurve.getLength();
+    speedPlan = generateSpeedSigns({
+      routeLength: planLength,
+      getTangent: (metres) => trainCurve.getTangentAt(THREE.MathUtils.clamp(metres / planLength, 0, 1)),
+      stations: signStations.map((s) => ({ name: s.name, t: s.t })),
+      tunnels: tunnelSpans.map((s) => ({ tStart: s.tStart, tEnd: s.tEnd }))
+    });
+    window.speedPlan = speedPlan; // inspect in the console; window.printSpeedSigns() prints a static array
+    window.printSpeedSigns = () => console.log(speedPlan.signs.map((s) => {
+      const fields = Object.entries(s).map(([k, v]) => `${k}: ${typeof v === 'string' ? `'${v}'` : JSON.stringify(v)}`);
+      return `  { ${fields.join(', ')} },`;
+    }).join('\n'));
+    const share = Object.entries(speedPlan.stats.share)
+      .map(([kmh, f]) => `${kmh}: ${(f * 100).toFixed(0)}%`).join(', ');
+    console.info(`[speed plan] ${speedPlan.signs.length} signs; share of route by limit - ${share}`);
+  } catch (err) {
+    console.warn('Speed plan could not be generated; using the built-in sign list:', err);
+  }
+
   routeSigns = createRouteSigns({
     THREE,
     scene,
     trainCurve,
     getGroundHeight,
-    // Station centres (t along the curve) and the shared platform length in metres,
-    // so signals can be placed relative to the platforms.
-    stations: stationStops.map((s) => ({
-      name: s.name,
-      t: s.t,
-      isHalt: s.isHalt,
-      platformLength: s.platformLength
-    }))
+    stations: signStations,
+    // undefined falls back to the hand-typed MANUAL_SIGNS in signs.js
+    manualSigns: speedPlan?.signs,
+    options: { advisory: speedPlan?.advisory }
   });
 
   routeSigns.update(progress, direction);
