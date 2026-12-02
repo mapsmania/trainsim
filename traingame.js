@@ -169,14 +169,15 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     // Random events are scheduled per journey by event-schedule.js (between the fixed
     // station and tunnel events). These build the actual event objects.
     const EVENT_FACTORIES = {
+      // ev.config (fixed events only) overrides the randomised defaults
       ufo: (ev) => new UfoFlybyEvent({
-        duration: 10 + Math.random() * 1.5,
-        scale: 1.0 + Math.random() * 0.15,
+        duration: ev.config?.duration ?? 10 + Math.random() * 1.5,
+        scale: ev.config?.scale ?? 1.0 + Math.random() * 0.15,
         side: ev.side
       }),
       boulder: (ev) => new RollingBoulderEvent({
-        radius: 4.2 + Math.random() * 0.6,
-        duration: 12,
+        radius: ev.config?.radius ?? 4.2 + Math.random() * 0.6,
+        duration: ev.config?.duration ?? 12,
         side: ev.side
       }),
       birds: (ev) => new BirdStrikeEvent({ duration: 10, count: 22, side: ev.side, spread: 8 }),
@@ -187,6 +188,14 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
             driftSpeed: 6.5, side: ev.side, maxOpacity: 0.36 })
     };
     const EVENT_TRIGGER_WINDOW = 0.004; // how close (fraction of route) before an event fires
+
+    // Hand-placed events that happen on every journey. The random events are scheduled
+    // around them (they count towards the gap rule), so the early part of the line is lively.
+    const FIXED_EVENTS = [
+      { id: 'ufo-start', type: 'ufo', at: 0.05, side: 1, config: { duration: 11, scale: 1.15 } },
+      { id: 'boulder-start-1', type: 'boulder', at: 0.07, side: -1, config: { radius: 4.2, duration: 12 } },
+      { id: 'boulder-start-2', type: 'boulder', at: 0.18, side: -1, config: { radius: 4.2, duration: 12 } }
+    ];
 
     let eventSchedule = { discrete: [], weather: [] };
 
@@ -289,7 +298,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       eventSchedule = generateEventSchedule({
         routeLength: trainCurve.getLength(),
         stations: stationStops.map((s) => ({ t: s.t, name: s.name })),
-        tunnels: tunnelSpans.map((s) => ({ tStart: s.tStart, tEnd: s.tEnd }))
+        tunnels: tunnelSpans.map((s) => ({ tStart: s.tStart, tEnd: s.tEnd })),
+        fixedEvents: FIXED_EVENTS
       });
       firedEventIds.clear();
       window.eventSchedule = eventSchedule; // handy for checking in the console
