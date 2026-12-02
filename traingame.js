@@ -3,6 +3,7 @@ import { UfoFlybyEvent } from './ufo-flyby.js';
 import { RollingBoulderEvent } from './rolling-boulder.js';
 import { BirdStrikeEvent } from './bird-strike.js';
 import { LowCloudBankEvent } from './low-cloud-bank.js';
+import { generateEventSchedule } from './event-schedule.js';
 import { createRouteSigns } from './signs.js';
 import { createSwissBuildings } from './swiss-buildings.js';
 import { createHeightfield, sampleHeight, sampleOriginalHeight, fitTrackToTerrain } from './terrain-fit.js';
@@ -165,47 +166,30 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
     const TUNNELS = [];
 
-    const ROUTE_EVENTS = [
-      { id: 'ufo-1', at: 0.05, create: () => new UfoFlybyEvent({ duration: 11, scale: 1.15, side: 1 }) },
-      { id: 'boulder-1', at: 0.07, create: () => new RollingBoulderEvent({ radius: 4.2, duration: 12, side: -1 }) }, 
-      { id: 'birds-1', at: 0.09, create: () => new BirdStrikeEvent({ duration: 10, count: 22, side: -1, spread: 8})},   
-      { id: 'birds-2', at: 0.102, create: () => new BirdStrikeEvent({ duration: 10, count: 22, side: -1, spread: 8})},            
-      { id: 'boulder-2', at: 0.18, create: () => new RollingBoulderEvent({ radius: 4.2, duration: 12, side: -1 }) },
-      { id: 'boulder-3', at: 0.28, create: () => new RollingBoulderEvent({ radius: 4.8, duration: 12, side: 1 }) },
-      { id: 'ufo-2', at: 0.33, create: () => new UfoFlybyEvent({ duration: 11, scale: 1.15, side: -1 }) },      
-      { id: 'ufo-3', at: 0.60, create: () => new UfoFlybyEvent({ duration: 10, scale: 1.0, side: 1 }) },
-      {
-        id: 'cloud-1',
-        at: 0.104,
-        create: () =>
-          new LowCloudBankEvent({
-            duration: 14,
-            puffCount: 148,
-            bankWidth: 230,
-            bankDepth: 100,
-            heightOffset: 14,
-            driftSpeed: 7.5,
-            side: 1,
-            maxOpacity: 0.44
-          })
-      },
-      {
-        id: 'cloud-2',
-        at: 0.72,
-        create: () =>
-          new LowCloudBankEvent({
-            duration: 15,
-            puffCount: 52,
-            bankWidth: 250,
-            bankDepth: 110,
-            heightOffset: 18,
-            driftSpeed: 6.5,
-            side: -1,
-            maxOpacity: 0.36
-          })
-      }      
-    ];
-      
+    // Random events are scheduled per journey by event-schedule.js (between the fixed
+    // station and tunnel events). These build the actual event objects.
+    const EVENT_FACTORIES = {
+      ufo: (ev) => new UfoFlybyEvent({
+        duration: 10 + Math.random() * 1.5,
+        scale: 1.0 + Math.random() * 0.15,
+        side: ev.side
+      }),
+      boulder: (ev) => new RollingBoulderEvent({
+        radius: 4.2 + Math.random() * 0.6,
+        duration: 12,
+        side: ev.side
+      }),
+      birds: (ev) => new BirdStrikeEvent({ duration: 10, count: 22, side: ev.side, spread: 8 }),
+      cloud: (ev) => new LowCloudBankEvent(Math.random() < 0.5
+        ? { duration: 14, puffCount: 148, bankWidth: 230, bankDepth: 100, heightOffset: 14,
+            driftSpeed: 7.5, side: ev.side, maxOpacity: 0.44 }
+        : { duration: 15, puffCount: 52, bankWidth: 250, bankDepth: 110, heightOffset: 18,
+            driftSpeed: 6.5, side: ev.side, maxOpacity: 0.36 })
+    };
+    const EVENT_TRIGGER_WINDOW = 0.004; // how close (fraction of route) before an event fires
+
+    let eventSchedule = { discrete: [], weather: [] };
+
     const firedEventIds = new Set();
 
     // --- Three.js Setup ---
@@ -247,9 +231,32 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const sun = new THREE.DirectionalLight(0xfffbeb, DAY_SUN_INTENSITY);
     const weather = new WeatherEffects(scene, camera, { sunLight: sun });
 
-    document.getElementById('weatherSelect').addEventListener('change', (e) => {
+    const weatherSelectEl = document.getElementById('weatherSelect');
+    // Scheduled rain/snow spells switch the weather on and off as the journey goes on.
+    // If the player picks rain or snow themselves, it stays until they pick Clear.
+    let manualWeather = false;
+    let scheduledWeather = 'clear';
+    weatherSelectEl.addEventListener('change', (e) => {
+      manualWeather = e.target.value !== 'clear';
       weather.setWeather(e.target.value, 0.75);
-    });  
+    });
+
+    function updateScheduledWeather(currentProgress) {
+      let desired = 'clear';
+      let intensity = 0.75;
+      for (const spell of eventSchedule.weather) {
+        if (currentProgress >= spell.from && currentProgress <= spell.to) {
+          desired = spell.type;
+          intensity = spell.intensity;
+          break;
+        }
+      }
+      if (desired === scheduledWeather) return;
+      scheduledWeather = desired;
+      if (manualWeather) return; // the player's choice wins
+      weather.setWeather(desired, intensity);
+      weatherSelectEl.value = desired;
+    }
 
     sun.position.copy(SUN_OFFSET);
     sun.castShadow = true;
@@ -273,6 +280,27 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     const _exitWorldPos = new THREE.Vector3();
     const _exitProjected = new THREE.Vector3();
     let tunnelEnvBlend = 0;
+
+    let lastScheduleProgress = 0;
+
+    // Randomise this journey's events around the fixed stations and tunnels.
+    function buildEventSchedule() {
+      if (!trainCurve) return;
+      eventSchedule = generateEventSchedule({
+        routeLength: trainCurve.getLength(),
+        stations: stationStops.map((s) => ({ t: s.t, name: s.name })),
+        tunnels: tunnelSpans.map((s) => ({ tStart: s.tStart, tEnd: s.tEnd }))
+      });
+      firedEventIds.clear();
+      window.eventSchedule = eventSchedule; // handy for checking in the console
+      const pct = (t) => `${(t * 100).toFixed(1)}%`;
+      console.info(
+        `[events] ${eventSchedule.discrete.length} events, ${eventSchedule.weather.length} weather spells, ` +
+        `longest quiet stretch ${pct(eventSchedule.maxGap)}`,
+        [...eventSchedule.discrete.map((e) => `${e.type} @ ${pct(e.at)}`),
+         ...eventSchedule.weather.map((w) => `${w.type} ${pct(w.from)}-${pct(w.to)}`)]
+      );
+    }
 
     function updateSunShadowFocus() {
       camera.getWorldDirection(_sunForward);
@@ -2689,18 +2717,20 @@ uniform vec4 uCutDir[${TUNNEL_CUT_MAX}];`)
 
       updateTunnelAtmosphere(dt, activeTunnel, progress);
 
-      if (progress < 0.02) {
-        firedEventIds.clear();
-      }
+      // A new journey (the train looped back to the start) gets a freshly randomised schedule
+      if (Math.abs(progress - lastScheduleProgress) > 0.5) buildEventSchedule();
+      lastScheduleProgress = progress;
 
-      for (const item of ROUTE_EVENTS) {
-        if (!firedEventIds.has(item.id) && Math.abs(progress - item.at) < 0.015) {
-          firedEventIds.add(item.id);
+      updateScheduledWeather(progress);
+
+      for (const ev of eventSchedule.discrete) {
+        if (!firedEventIds.has(ev.id) && Math.abs(progress - ev.at) < EVENT_TRIGGER_WINDOW) {
+          firedEventIds.add(ev.id);
           if (activeEvent) {
             activeEvent.dispose();
             activeEvent = null;
           }
-          activeEvent = item.create();
+          activeEvent = EVENT_FACTORIES[ev.type](ev);
           const eventRouteLength = trainCurve ? trainCurve.getLength() : 0;
           activeEvent.start({
             scene,
@@ -2787,5 +2817,6 @@ uniform vec4 uCutDir[${TUNNEL_CUT_MAX}];`)
       activeEvent.start({ scene, camera, getGroundHeight });
     };
       
+    buildEventSchedule();
     animate();
     setSplashReady(Boolean(trainCurve));
