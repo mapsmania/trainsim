@@ -311,6 +311,70 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
       return light;
     });
 
+    // --- Portal mouths: terrain is cut away where it passes through the tunnel ---
+    // Terrain is a plain heightfield, so at a portal its surface ramps up through the
+    // doorway and blocks the view into the tunnel. The terrain shader discards any
+    // fragment inside the tunnel's cross-section for the first stretch behind each
+    // portal, so you look INTO the mountain. The terrain beyond stays and hides the bore.
+    const TUNNEL_MOUTH_MAX = 24;       // portals supported (2 per tunnel)
+    const TUNNEL_MOUTH_DEPTH = 60;     // metres behind each portal that are cut
+    const tunnelMouthUniforms = {
+      uMouthCount: { value: 0 },
+      uMouthPoint: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
+      uMouthLateral: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
+      uMouthUp: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) },
+      uMouthInward: { value: Array.from({ length: TUNNEL_MOUTH_MAX }, () => new THREE.Vector3()) }
+    };
+
+    function registerTunnelMouth(frame, inwardSign) {
+      const u = tunnelMouthUniforms;
+      const k = u.uMouthCount.value;
+      if (k >= TUNNEL_MOUTH_MAX) {
+        console.warn('Too many tunnel portals for the terrain cut-out; ignoring one');
+        return;
+      }
+      u.uMouthPoint.value[k].copy(frame.point);
+      u.uMouthLateral.value[k].copy(frame.lateral);
+      u.uMouthUp.value[k].copy(frame.vertical);
+      u.uMouthInward.value[k].copy(frame.tangent).multiplyScalar(inwardSign);
+      u.uMouthCount.value = k + 1;
+    }
+
+    function patchTerrainForTunnelMouths(shader) {
+      Object.assign(shader.uniforms, tunnelMouthUniforms);
+      // Cross-section slightly larger than the bore so no thin sliver of terrain is left
+      const hw = (TUNNEL_DIMS.halfWidth + 0.25).toFixed(3);
+      const rise = (TUNNEL_DIMS.roofRise + 0.35).toFixed(3);
+      const wall = TUNNEL_DIMS.wallHeight.toFixed(3);
+      const floor = TUNNEL_DIMS.floorY.toFixed(3);
+      const depth = TUNNEL_MOUTH_DEPTH.toFixed(1);
+
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vMouthWorld;')
+        .replace('#include <begin_vertex>',
+          '#include <begin_vertex>\nvMouthWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+varying vec3 vMouthWorld;
+uniform int uMouthCount;
+uniform vec3 uMouthPoint[${TUNNEL_MOUTH_MAX}];
+uniform vec3 uMouthLateral[${TUNNEL_MOUTH_MAX}];
+uniform vec3 uMouthUp[${TUNNEL_MOUTH_MAX}];
+uniform vec3 uMouthInward[${TUNNEL_MOUTH_MAX}];`)
+        .replace('void main() {', `void main() {
+  for (int i = 0; i < ${TUNNEL_MOUTH_MAX}; i++) {
+    if (i >= uMouthCount) break;
+    vec3 rel = vMouthWorld - uMouthPoint[i];
+    float along = dot(rel, uMouthInward[i]);
+    if (along < -0.02 || along > ${depth}) continue;
+    float side = abs(dot(rel, uMouthLateral[i]));
+    float up = dot(rel, uMouthUp[i]);
+    if (side >= ${hw} || up <= ${floor}) continue;
+    if (up <= ${wall} || (up - ${wall}) < ${rise} * sqrt(max(0.0, 1.0 - (side * side) / (${hw} * ${hw})))) discard;
+  }`);
+    }
+
     const tunnelClipPlane = new THREE.Plane();
     const tunnelClipPlanes = [tunnelClipPlane];
     let tunnelClippingEnabled = false;
@@ -877,6 +941,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
         metalness: 0.02
       });
       terrainMeshMaterial = mat;
+      mat.onBeforeCompile = patchTerrainForTunnelMouths;
 
       const terrainMesh = new THREE.Mesh(geo, mat);
       terrainMesh.receiveShadow = true;
@@ -1282,6 +1347,7 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
     function buildTrackFromGeoJSON(geojson) {
       trackGroup.clear();
       tunnelGroup.clear();
+      tunnelMouthUniforms.uMouthCount.value = 0;
       tunnelSpans = [];
 
       const features = geojson.type === 'FeatureCollection' ? geojson.features : [geojson];
@@ -1748,6 +1814,8 @@ const BUILDINGS_URL = 'alpbuildings.geojson';
 
         tunnelGroup.add(createPortalHeadwall(tStart, 1));
         tunnelGroup.add(createPortalHeadwall(tEnd, -1));
+        registerTunnelMouth(entryFrame, 1);
+        registerTunnelMouth(exitFrame, -1);
 
         const bore = createTunnelBore(tStart, tEnd);
         tunnelGroup.add(bore.group);
